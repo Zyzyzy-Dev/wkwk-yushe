@@ -87,3 +87,25 @@ test('普通分组操作仍严格核验，回读失败不能降级为开关警�
     const error=new DOMException('aborted','AbortError'),f=preferenceFixture('regex',{read:()=>{throw error;}});
     await assert.rejects(f.strict(),e=>e===error&&!e.nativeGroupSaveUnverified);
 });
+
+test('预设字段已由宿主保存时只读回一次，不再重复上传整份设置', async () => {
+    const data = fixture();
+    let writes = 0, reads = 0;
+    const checked = factory({ extension_settings: data.extension_settings }, { oai_settings: data.oai_settings },
+        { saveSettings: async () => { writes++; } },
+        async () => { reads++; return { settings: structuredClone(data) }; }, setTimeout);
+    await checked({ settingsAlreadySaved: true });
+    assert.deepEqual({ writes, reads }, { writes: 0, reads: 1 });
+});
+
+test('省去重复上传后仍严格拒绝未落盘的预设字段和读取错误', async () => {
+    const data = fixture();
+    for (const read of [
+        async () => { const disk = structuredClone(data); disk.oai_settings.extensions.baibaiToolkit.presetPromptGroups.groups[0].enabled = false; return { settings: disk }; },
+        async () => { throw Error('断开连接'); },
+    ]) {
+        const checked = factory({ extension_settings: data.extension_settings }, { oai_settings: data.oai_settings },
+            { saveSettings: async () => { throw Error('不应重复上传'); } }, read, setTimeout);
+        await assert.rejects(checked({ settingsAlreadySaved: true }), /未确认分组设置已保存|断开连接/);
+    }
+});

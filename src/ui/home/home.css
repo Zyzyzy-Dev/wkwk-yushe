@@ -33,6 +33,7 @@
 .pcm-snapshot-home-icon{padding:15px;color:var(--home-accent);transform:rotate(3deg)}
 .pcm-toolbox-card-copy{flex:1;min-width:0}
 .pcm-toolbox-card-copy strong{display:block;font-size:25px;line-height:1.4;font-weight:750;letter-spacing:.04em}
+.pcm-home-test-label{display:inline-block;vertical-align:middle;padding:1px 6px;border:1px solid var(--home-accent);border-radius:5px;color:var(--home-accent);font-size:11px;font-weight:600;line-height:1.4;letter-spacing:0;white-space:nowrap}
 .pcm-toolbox-card-copy small{display:block;margin-top:5px;font-size:13px;line-height:1.15;color:var(--home-muted)}
 .pcm-toolbox-card-copy small span{display:block;white-space:nowrap}
 .pcm-home-card-go{display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;padding:9px;border:2px solid var(--home-accent);border-radius:48% 52% 46% 54%;color:var(--home-accent)}
@@ -77,12 +78,13 @@
 @media(max-height:500px) and (min-width:600px){.pcm-toolbox-home{padding:max(12px,var(--pcm-safe-top)) max(12px,var(--pcm-safe-right)) max(12px,var(--pcm-safe-bottom)) max(12px,var(--pcm-safe-left))}.pcm-home-content{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-width:calc(100% - 190px);margin:0}.pcm-toolbox-card{max-height:none;padding:8px;gap:8px}.pcm-toolbox-card-icon{width:45px;height:45px;flex-basis:45px}.pcm-toolbox-card-copy strong{font-size:18px}.pcm-toolbox-card-copy small{font-size:10px}.pcm-home-card-go{display:none}}
 
 @media(max-height:720px) and (max-width:900px){.pcm-snapshot-home-icon{padding:8px}}
-/* 四张卡片使用相同宽高；宽屏齿轮位于卡片外，窄屏放在卡片右侧的独立点击区。 */
-.pcm-home-content{display:grid;grid-template-rows:repeat(4,minmax(0,1fr))}
+/* 各入口均分可用高度；窄屏齿轮在卡片右侧保留独立点击区。 */
+.pcm-home-content{display:grid;grid-auto-rows:minmax(0,1fr)}
 .pcm-home-editor-row{position:relative;display:flex;align-items:stretch;z-index:1;flex:1;min-height:0;max-height:132px;width:100%}
 .pcm-home-editor-row .pcm-toolbox-card{width:100%;min-width:0}
 .pcm-home-editor-settings{position:absolute;right:-48px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:40px;height:40px;padding:9px;border:1.5px solid var(--home-border);border-radius:12px;background:var(--home-surface);color:var(--home-text);box-shadow:0 2px 0 var(--home-shadow);cursor:pointer;z-index:2}
 .pcm-home-editor-settings:hover{background:var(--home-soft)}
 @media(min-width:901px) and (min-height:501px){.pcm-home-content{max-width:min(660px,calc(100% - 48px))}}
 @media(max-width:900px),(max-height:500px){.pcm-home-editor-settings{right:12px;width:34px;height:36px;padding:7px}.pcm-home-editor-row .pcm-toolbox-card{padding-right:56px}.pcm-home-editor-row .pcm-home-card-go{display:none}}
-@media(max-height:500px) and (min-width:600px){.pcm-home-content{grid-template-rows:repeat(2,minmax(0,1fr))}.pcm-home-editor-row{max-height:none}}
+@media(max-height:500px) and (min-width:600px){.pcm-home-editor-row{max-height:none}}
+@media(max-height:560px) and (max-width:599px){.pcm-toolbox-home{overflow-y:auto}.pcm-home-content{flex:none;grid-auto-rows:minmax(60px,auto)}.pcm-home-flip{position:relative;align-self:flex-end;margin-top:12px}}

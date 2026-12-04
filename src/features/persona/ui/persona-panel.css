@@ -1,0 +1,77 @@
+/* 用户人设工坊：双栏正文、锁定与 AI 候选；窄屏顺序排布，主题颜色跟随盒子。 */
+.pcm-persona-workbench{display:flex;flex-direction:column;min-width:0;height:100%;max-height:100%;overflow:hidden;color:var(--SmartThemeBodyColor,#eee);--persona-edge:var(--pcm-card-edge,var(--SmartThemeBorderColor,#666));--persona-surface:var(--pcm-card-bg,var(--SmartThemeBlurTintColor,#292929));--persona-muted:var(--pcm-muted,currentColor)}
+.pcm-persona-workbench [hidden]{display:none!important}
+.pcm-persona-workbench *{box-sizing:border-box}
+.pcm-persona-header{display:flex;align-items:center;gap:10px;flex-shrink:0;padding:12px 16px;border-bottom:1px solid var(--persona-edge);background:var(--persona-surface)}
+.pcm-persona-header h2{font-size:19px;margin:0;flex:1;min-width:0}
+.pcm-persona-workbench .menu_button{margin:0!important;min-height:34px;white-space:normal;line-height:1.35;padding:6px 11px;border-radius:8px}
+.pcm-persona-close{font-size:22px!important;min-width:35px;padding:2px 8px!important}
+.pcm-persona-status{margin:0;padding:8px 16px;font-size:13px;min-height:33px;flex-shrink:0;overflow-wrap:anywhere;border-bottom:1px solid var(--persona-edge)}
+.pcm-persona-workbench .is-error{color:var(--SmartThemeQuoteColor,#d88d76)}
+.pcm-persona-body{padding:16px;overflow:auto;min-height:0;flex:1;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px;scrollbar-width:thin}
+.pcm-persona-sourcebar,.pcm-persona-actions,.pcm-persona-api,.pcm-persona-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pcm-persona-sourcebar>.pcm-persona-field{flex:1;min-width:160px}
+.pcm-persona-field{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:13px}
+.pcm-persona-field>span{color:var(--persona-muted);overflow-wrap:anywhere}
+.pcm-persona-workbench :is(input,select,textarea){min-width:0;max-width:100%;border:1px solid var(--pcm-input-bd,var(--persona-edge));border-radius:8px;background:var(--pcm-input-bg,var(--persona-surface));color:var(--SmartThemeBodyColor,#eee);font:inherit;padding:8px 10px;box-shadow:none}
+.pcm-persona-workbench select{cursor:pointer}
+.pcm-persona-workbench :is(input,select){min-height:36px}
+.pcm-persona-workbench textarea{resize:vertical;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+.pcm-persona-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.pcm-persona-column{border:1px solid var(--persona-edge);border-radius:12px;background:var(--persona-surface);padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.pcm-persona-workbench h3{font-size:15px;margin:0}
+.pcm-persona-column-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pcm-persona-diff-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;cursor:pointer}
+.pcm-persona-workbench .pcm-persona-diff-toggle>input{width:15px;height:15px;min-height:0;margin:0;padding:0;accent-color:var(--pcm-selection-edge,#78945c);cursor:pointer}
+.pcm-persona-compare-options{display:flex;flex-direction:column;gap:7px}
+.pcm-persona-compare-options>select{width:100%;font-size:12px}
+.pcm-persona-identity{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
+.pcm-persona-identity strong{font-size:14px}
+.pcm-persona-identity small{font-size:11px;color:var(--persona-muted);overflow-wrap:anywhere}
+.pcm-persona-avatar{width:36px;height:36px;object-fit:cover;border-radius:8px;flex:0 0 36px}
+.pcm-persona-editor{width:100%;min-height:280px;max-height:65vh;font-size:14px!important;text-align:left}
+.pcm-persona-editwrap{position:relative;min-width:0}
+.pcm-persona-editwrap>.pcm-persona-editor{display:block;position:relative;margin:0}
+/* 与预设编辑相同的透明装饰层：只画背景，正文、光标、选区和触摸仍由原 textarea 处理。 */
+.pcm-persona-backdrop{position:absolute;margin:0;border:0;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;pointer-events:none;box-sizing:border-box;contain:layout paint;z-index:1;background:transparent!important}
+.pcm-persona-backdrop,.pcm-persona-backdrop *{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important}
+.pcm-persona-backdrop>span{display:block;min-height:1.65em;border-radius:2px}
+.pcm-persona-editwrap:not(.is-comparing)>.pcm-persona-backdrop{display:none}
+.pcm-persona-backdrop .add{background:rgba(46,160,67,.26)}
+.pcm-persona-backdrop .del{background:rgba(220,53,69,.25)}
+.pcm-persona-backdrop .add.paired{background:rgba(46,160,67,.10)}
+.pcm-persona-backdrop .del.paired{background:rgba(220,53,69,.09)}
+.pcm-persona-backdrop .add .a{background:rgba(46,160,67,.43);border-radius:2px}
+.pcm-persona-backdrop .del .d{background:rgba(220,53,69,.40);border-radius:2px}
+.pcm-persona-count{margin-left:auto;white-space:nowrap;color:var(--persona-muted)}
+.pcm-persona-hint{font-size:12px;line-height:1.55;color:var(--persona-muted);overflow-wrap:anywhere;margin:0;display:block}
+.pcm-persona-reference-name{min-height:18px;color:var(--persona-muted);overflow-wrap:anywhere}
+.pcm-persona-locks{display:flex;flex-direction:column;gap:5px}
+.pcm-persona-lock{display:flex;align-items:center;gap:8px;border:1px solid var(--persona-edge);border-radius:8px;padding:4px 6px;background:color-mix(in srgb,var(--persona-surface) 90%,#a5ba83)}
+.pcm-persona-lock-excerpt{flex:1;min-width:0;border:0;background:none;color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;cursor:pointer;font-size:12px;padding:5px}
+.pcm-persona-lock .menu_button{min-height:28px;padding:3px 8px;font-size:12px}
+.pcm-persona-compare,.pcm-persona-ai,.pcm-persona-candidate{border:1px solid var(--persona-edge);border-radius:12px;background:var(--persona-surface);padding:12px;min-width:0}
+.pcm-persona-workbench summary{cursor:pointer;font-size:14px;font-weight:600;line-height:1.5}
+.pcm-persona-workbench details[open]>summary{margin-bottom:12px}
+.pcm-persona-compare>select{margin-bottom:8px;width:100%}
+.pcm-persona-diff{font-family:inherit;font-size:13px;line-height:1.65;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:360px;margin:8px 0 0}
+.pcm-persona-diff>span{display:inline;box-decoration-break:clone}
+.pcm-persona-diff-add{background:color-mix(in srgb,var(--persona-surface) 70%,#82b982);color:inherit}
+.pcm-persona-diff-remove{background:color-mix(in srgb,var(--persona-surface) 73%,#c98787);color:inherit}
+.pcm-persona-ai[open]{display:flex;flex-direction:column;gap:10px}
+.pcm-persona-ai>summary{margin-bottom:0!important}
+.pcm-persona-api{align-items:end}
+.pcm-persona-api>.pcm-persona-field{flex:1 1 200px}
+.pcm-persona-api>select{flex:1 1 100%;width:100%}
+.pcm-persona-connection{border-top:1px solid var(--persona-edge);border-bottom:1px solid var(--persona-edge);padding:9px 0}
+.pcm-persona-connection>summary{font-weight:400;font-size:12px;color:var(--persona-muted)}
+.pcm-persona-instruction{width:100%;min-height:100px;max-height:40vh;font-size:14px!important}
+.pcm-persona-actions>.pcm-persona-field{min-width:170px}
+.pcm-persona-candidate{display:flex;flex-direction:column;gap:10px}
+.pcm-persona-candidate .pcm-persona-editor{min-height:200px}
+.pcm-persona-footer{flex-shrink:0;justify-content:flex-end;padding:10px 16px;border-top:1px solid var(--persona-edge);background:var(--persona-surface)}
+.pcm-persona-footer>.pcm-persona-hint{flex:1;min-width:120px}
+.pcm-persona-workbench :is(button,input,select,textarea):focus-visible{outline:2px solid var(--pcm-selection-edge,#94b97b);outline-offset:2px}
+.pcm-persona-workbench :disabled{opacity:.5;cursor:default}
+@media(max-width:700px){.pcm-persona-columns{grid-template-columns:minmax(0,1fr)}.pcm-persona-body{padding:10px;gap:10px}.pcm-persona-header{padding:10px;gap:7px}.pcm-persona-header h2{font-size:17px}.pcm-persona-status{padding:7px 10px}.pcm-persona-column{padding:10px}.pcm-persona-editor{min-height:230px}.pcm-persona-footer{padding:8px 10px;gap:6px}.pcm-persona-footer>.pcm-persona-hint{flex-basis:100%}.pcm-persona-footer>.menu_button{flex:1}.pcm-persona-api>.pcm-persona-field{flex-basis:100%}.pcm-persona-sourcebar>.pcm-persona-field{flex-basis:100%}.pcm-persona-workbench .menu_button{min-height:36px}.pcm-persona-count{flex-basis:100%;margin-left:0}.pcm-persona-lock .menu_button{min-height:30px}}
+@media(max-width:360px){.pcm-persona-header h2{font-size:16px}.pcm-persona-header{gap:5px}.pcm-persona-actions .menu_button{padding-inline:7px}.pcm-persona-footer .menu_button{font-size:13px}.pcm-persona-body{padding:7px}.pcm-persona-column{padding:8px}}

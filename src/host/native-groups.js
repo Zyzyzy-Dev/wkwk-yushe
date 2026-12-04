@@ -2,6 +2,7 @@
 import { clone } from '../shared/clone.js';
 import { groupModel, memberGroup, changeGroups, installGroupGate, UNGROUPED } from '../features/preset/native-groups.js';
 import { captureNativeGroupLayout, nativeGroupLayoutIntact } from './native-group-layout.js';
+import { readNativePresetEntries } from './native-preset-entries.js';
 
 const PREF = 'preset_compare_native_groups';
 const ROOT = 'pcm-native-groups';
@@ -83,16 +84,16 @@ export function installNativeGroups(env) {
     const run = fn => { if (busy || fast) return; busy = true; schedule(); void serial(fn).catch(fail).finally(() => { busy = false; schedule(); }); };
     const link = node('link'); link.rel = 'stylesheet'; link.href = new URL('./native-groups.css', import.meta.url).href; document.head.append(link);
 
-    function presetContext() {
+    function presetContext({ lightweight = false } = {}) {
         const manager = presetManager.getPresetManager('openai'), pm = openai.promptManager;
         if (!manager || !pm?.listElement || !pm.activeCharacter) return null;
         const name = manager.getSelectedPresetName();
         if (!name) return null;
-        const order = pm.getPromptOrderForCharacter(pm.activeCharacter) || [];
+        const order = lightweight ? [] : pm.getPromptOrderForCharacter(pm.activeCharacter) || [];
         return { kind: 'preset', key: presetKey(name, pm), manager, name,
             list: pm.listElement, path: PRESET_PATH,
-            value: clone(openai.oai_settings?.extensions?.baibaiToolkit?.presetPromptGroups),
-            entries: order.map(e => ({ id: String(e.identifier), name: pm.getPromptById(e.identifier)?.name || e.identifier, enabled: e.enabled })),
+            value: lightweight ? undefined : clone(openai.oai_settings?.extensions?.baibaiToolkit?.presetPromptGroups),
+            entries: lightweight ? [] : readNativePresetEntries(pm, order),
         };
     }
     function presetKey(name, pm) {
@@ -106,15 +107,15 @@ export function installNativeGroups(env) {
         }
         return openai.oai_settings?.extensions?.baibaiToolkit?.presetPromptGroups;
     }
-    function regexContext(scope, list) {
+    function regexContext(scope, list, { lightweight = false } = {}) {
         const type = regex.SCRIPT_TYPES[scope], manager = presetManager.getPresetManager();
         const api = regex.getCurrentPresetAPI(), name = regex.getCurrentPresetName();
         const avatar = script.characters?.[script.this_chid]?.avatar;
         if (scope === 'SCOPED' && (!avatar || globalThis.SillyTavern?.getContext?.().groupId)) return null;
         if (scope === 'PRESET' && (!manager || !name)) return null;
         const scopeKey = scope === 'GLOBAL' ? 'global' : scope === 'SCOPED' ? `scoped:${avatar}` : `preset:${api}:${name}`;
-        const entries = regex.getScriptsByType(type, { allowedOnly: false });
-        const value = scope === 'PRESET' ? manager.readPresetExtensionField({ path: REGEX_PATH }) : settings.baiBaiToolkit?.regexListGroups?.scopes?.[scopeKey];
+        const entries = lightweight ? [] : regex.getScriptsByType(type, { allowedOnly: false });
+        const value = lightweight ? undefined : scope === 'PRESET' ? manager.readPresetExtensionField({ path: REGEX_PATH }) : settings.baiBaiToolkit?.regexListGroups?.scopes?.[scopeKey];
         return { kind: 'regex', key: scopeKey, scopeKey, scope, type, manager, name, list, path: REGEX_PATH, value: clone(value),
             entries: entries.map(e => ({ id: String(e.id || ''), name: e.scriptName || e.id, enabled: !e.disabled })), scripts: entries };
     }
@@ -163,7 +164,9 @@ export function installNativeGroups(env) {
                 if (context.scope === 'PRESET' && settings.baiBaiToolkit?.regexListGroups?.scopes?.[context.scopeKey]) {
                     settings.baiBaiToolkit.regexListGroups.scopes[context.scopeKey] = clone(value);
                 }
-                await saveSettingsChecked();
+                // 原生 writePresetExtensionField 已保存当前预设的设置和预设文件。
+                // 正则 scope 在其返回后才更新缓存，仍需保存；提示词组只做读回核验。
+                await saveSettingsChecked({ settingsAlreadySaved: context.kind === 'preset' });
                 if (context.kind === 'preset' && bai?.presetPromptGroupRuntimePresetName === context.name) {
                     const vue = bai.__baiBaiToolkitPresetVueListManager;
                     if (vue) { vue.lastSyncSignature = ''; vue.lastStructureSignature = ''; }
@@ -250,6 +253,24 @@ export function installNativeGroups(env) {
         list.querySelectorAll('.pcm-ng-hidden,.pcm-ng-off').forEach(el => el.classList.remove('pcm-ng-hidden', 'pcm-ng-off'));
         list.classList.remove(ROOT);
     }
+    // 原生按钮在目标节点上先修改成员状态，完整列表会等 token 统计后重绘。
+    // 冒泡阶段只把已生效的状态显示出来；写盘、计数和最终重绘继续走酒馆自己的路径。
+    function syncNativePromptSwitch(event) {
+        const icon = event.target.closest?.('.prompt-manager-toggle-action');
+        const pm = openai.promptManager;
+        if (!icon || event.currentTarget !== pm?.listElement || !owns('preset')) return;
+        if (!icon.classList.contains('fa-toggle-on') && !icon.classList.contains('fa-toggle-off')) return;
+        const row = icon.closest('[data-pm-identifier]');
+        if (row?.parentElement !== pm.listElement || !pm.activeCharacter) return;
+        const entry = pm.getPromptOrderEntry?.(pm.activeCharacter, row.dataset.pmIdentifier);
+        if (typeof entry?.enabled !== 'boolean') return;
+        icon.classList.toggle('fa-toggle-on', entry.enabled);
+        icon.classList.toggle('fa-toggle-off', !entry.enabled);
+        const prefix = pm.configuration?.prefix;
+        if (typeof prefix === 'string' && row.classList.contains(prefix + 'prompt_manager_prompt')) {
+            row.classList.toggle(prefix + 'prompt_manager_prompt_disabled', !entry.enabled);
+        }
+    }
     function render(context) {
         if (context.kind === 'preset' && fast?.key === context.key) context = { ...context, value: clone(fast.value) };
         const { list, kind } = context;
@@ -293,6 +314,10 @@ export function installNativeGroups(env) {
         // Do not force adjacency: another extension may insert its own sibling control.
         if (toolbar.parentElement !== anchor.parentElement) anchor.before(toolbar);
         const owner = baiOwns(kind), enabled = owns(kind);
+        if (kind === 'preset') {
+            if (enabled) list.addEventListener('click', syncNativePromptSwitch);
+            else list.removeEventListener('click', syncNativePromptSwitch);
+        }
         const toggle = toolbar.querySelector('input');
         toggle.checked = prefs()[kind] !== false; toggle.disabled = busy || Boolean(fast);
         const toolbarSignature = JSON.stringify([context.key, context.value, context.entries, owner, enabled]);
@@ -404,13 +429,15 @@ export function installNativeGroups(env) {
         clearTimeout(scheduled); scheduled = 0; observer.disconnect();
         try {
             const pm = openai.promptManager;
-            const ready = owns('preset')
+            const presetOwned = owns('preset');
+            const ready = presetOwned
                 ? installGroupGate(pm, readGateState, () => owns('preset'))
                 : typeof pm?.getPromptCollection === 'function';
-            const preset = ready && pm.listElement?.isConnected ? presetContext() : null; if (preset) render(preset);
+            const preset = ready && pm.listElement?.isConnected ? presetContext({ lightweight: !presetOwned }) : null; if (preset) render(preset);
             for (const [scope, id] of [['GLOBAL', 'saved_regex_scripts'], ['PRESET', 'saved_preset_scripts'], ['SCOPED', 'saved_scoped_scripts']]) {
                 const list = document.getElementById(id); if (!list) continue;
-                const context = regexContext(scope, list);
+                // 关闭或由柏宝箱接管时只维护总开关，不读取／复制整份分组与条目。
+                const context = regexContext(scope, list, { lightweight: !owns('regex') });
                 if (context) render(context); else {
                     clean(list);
                     for (const el of [...(list.parentElement?.children || [])]) {

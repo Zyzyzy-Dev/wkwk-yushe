@@ -2,6 +2,7 @@
 import {EDITOR_PREFERENCES_KEY,normalizeEditorPreferences} from '../features/preset/editor-preferences.js';
 import { installNativeGroups } from './native-groups.js';
 import { handleAiStitch } from './ai-stitch.js';
+import { handlePersonaRequest } from './persona-workbench.js';
 import { exportPresetFile } from './preset-export.js';
 import {downloadJsonFile} from './json-download.js';
 import {buildSnapshotShare, readSnapshotShare, makeImportedSnapshots, MAX_SNAPSHOT_SHARE_COUNT} from '../features/snapshot/snapshot-share.js';
@@ -179,6 +180,9 @@ async function handleRequest(method, payload) {
       readSourcePreset: async name => readPresetWithLiveHelper(await getPresetManager(), name,openai.oai_settings),
     });
   }
+  if (method === 'persona-list') return handlePersonaRequest(method, payload);
+  if (method === 'persona-save') return snapshotSerial(() => handlePersonaRequest(method, payload), false);
+  if (method === 'persona-generate' || method === 'persona-cancel') return handleAiStitch(method, payload);
   if (method.startsWith('ai-stitch-')) return method === 'ai-stitch-create' || method === 'ai-stitch-verify' ? snapshotSerial(() => handleAiStitch(method,payload)) : handleAiStitch(method,payload);
   if (method === 'api-manager-apply' && payload?.mode === 'both') return snapshotSerial(async () => {
     const {extension_settings} = await import('/scripts/extensions.js');
@@ -1859,8 +1863,8 @@ class AppHost {
     this.tauriLayoutCleanup = null;
   }
 
-  open(apiQuick = false, editorQuick = false) {
-    this.apiQuick = apiQuick;this.editorQuick=editorQuick;
+  open(apiQuick = false, editorQuick = false, personaQuick = false) {
+    this.apiQuick = apiQuick;this.editorQuick=editorQuick;this.personaQuick=personaQuick;
     this.openRequested = true;
     if (!this.dialog?.isConnected) this.mount();
     try {
@@ -1870,7 +1874,12 @@ class AppHost {
       this.dialog.setAttribute('open', '');
     }
     applyImportantStyles(this.dialog, apiQuick ? {width:'min(600px, 96vw)',height:'min(780px, 92dvh)',margin:'auto','border-radius':'16px'} : {width:'100vw',height:'100dvh',margin:'0','border-radius':'0'});
-    if (this.uiReady) this.sendEvent('open', {apiQuick:this.apiQuick,editorQuick:this.editorQuick});
+    if (this.uiReady) this.sendEvent('open', {apiQuick:this.apiQuick,editorQuick:this.editorQuick,personaQuick:this.personaQuick});
+  }
+
+  requestClose() {
+    if (this.uiReady) this.sendEvent('request-close');
+    else this.close();
   }
 
   close() {
@@ -1894,9 +1903,10 @@ class AppHost {
     };
     this.dialog.addEventListener('pointerdown', event => { backdropPointer = outside(event); });
     this.dialog.addEventListener('click', event => {
-      if (this.apiQuick && backdropPointer && outside(event)) this.close();
+      if (this.apiQuick && backdropPointer && outside(event)) this.requestClose();
       backdropPointer = false;
     });
+    this.dialog.addEventListener('cancel', event => {event.preventDefault();this.requestClose();});
     this.dialog.addEventListener('close', () => {
       this.openRequested = false;
       this.sendEvent('host-closed');
@@ -2002,7 +2012,7 @@ class AppHost {
       this.uiReady = true;
       this.bindTavernEvents();
       this.sendEnvironment();
-      if (this.openRequested) this.sendEvent('open', {apiQuick:this.apiQuick,editorQuick:this.editorQuick});
+      if (this.openRequested) this.sendEvent('open', {apiQuick:this.apiQuick,editorQuick:this.editorQuick,personaQuick:this.personaQuick});
     } else if (message.name === 'close') {
       this.close();
     }
@@ -2210,6 +2220,18 @@ async function installApiEntries(controller, editor = false) {
   sync();
 }
 
+function installPersonaEntry(controller) {
+  const anchor = document.getElementById('personas_backup');
+  if (!anchor || document.getElementById(APP_ID + '-persona-button')) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = APP_ID + '-persona-button';
+  button.className = 'menu_button menu_button_icon';
+  button.textContent = '人设工作台';
+  button.addEventListener('click', () => controller.open(false, false, true));
+  anchor.before(button);
+}
+
 function addMenu(controller) {
   const menu = document.getElementById('extensionsMenu');
   if (!menu || document.getElementById(`${APP_ID}-button`)) return false;
@@ -2242,6 +2264,7 @@ export function installPresetCompareHost() {
   void installApiQuickCommand().catch(error => console.warn(`[${APP_ID}] API quick command unavailable`, error));
   void installSnapshotBindings(controller).catch(error => console.warn(`[${APP_ID}] snapshot bindings unavailable`, error));
   const installMenu = () => {
+    installPersonaEntry(controller);
     if (addMenu(controller)) return;
     const observer = new MutationObserver(() => {
       if (addMenu(controller)) observer.disconnect();
@@ -2269,14 +2292,14 @@ async function installNativeGroupControls() {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
   });
-  const saveSettingsChecked = async ({ preferenceKind } = {}) => {
+  const saveSettingsChecked = async ({ preferenceKind, settingsAlreadySaved = false } = {}) => {
     // 开关仅核验自身，柏宝箱并行更新分组缓存不应令开关保存误报失败。
     const preferenceOnly = preferenceKind === 'preset' || preferenceKind === 'regex';
     const signature = data => preferenceOnly
       ? data.extension_settings?.preset_compare_native_groups?.[preferenceKind] !== false
       : fingerprint(data);
     const expected = signature({ extension_settings: extensions.extension_settings, oai_settings: openai.oai_settings });
-    await script.saveSettings();
+    if (!settingsAlreadySaved) await script.saveSettings();
     // 宿主可能延迟保存；只重读核验，不能重复写入整份设置覆盖其他扩展的新改动。
     const deadline = Date.now() + 8000;
     for (const delay of (preferenceOnly ? [0, 250, 750, 1500] : [0])) {
