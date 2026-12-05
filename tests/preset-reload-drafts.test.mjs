@@ -1,5 +1,6 @@
 // 宿主预设变化事件回归：后台读回、保存事件与未提交表单互不覆盖。
 import test from 'node:test';
+import {prepareEditorPreset} from '../src/features/preset/import-prompt-groups.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {isPendingPromptDraft,buildPresetDraftSnapshot} from '../src/features/preset/entry-drafts.js';
@@ -12,7 +13,7 @@ function harness(){
   const state={old:null,new:{prompts:[{identifier:'a',content:'original'}]},newName:'bound.json',tavernSource:{old:null,new:'bound'},dirty:{old:false,new:false},modified:{old:new Set(),new:new Set()},dragged:{old:new Set(),new:new Set()},showDraftMarkers:{old:false,new:false},history:[]};
   const inlineDrafts=new WeakMap(),requests=[],handlers=new Map(),notices=[],confirmations=[];
   const host={on:(type,fn)=>handlers.set(type,fn),request:(type,payload)=>new Promise((resolve,reject)=>requests.push({type,payload,resolve,reject}))};
-  const deps={state,inlineDrafts,host,isPendingPromptDraft,buildPresetDraftSnapshot,clone:structuredClone,validate:p=>p,rebuildCache(){},renderAll(){},pcmToast:(...args)=>notices.push(args),console:{error(){},warn(){}},shell:()=>({}),choosePresetSave:()=>new Promise(resolve=>confirmations.push({resolve})),syncDraftControls(){},refreshDraftIndicators(){},saveUiPrefs:async()=>{}};
+  const deps={state,inlineDrafts,host,isPendingPromptDraft,buildPresetDraftSnapshot,clone:structuredClone,prepareEditorPreset,rebuildCache(){},renderAll(){},pcmToast:(...args)=>notices.push(args),console:{error(){},warn(){}},shell:()=>({}),choosePresetSave:()=>new Promise(resolve=>confirmations.push({resolve})),syncDraftControls(){},refreshDraftIndicators(){},saveUiPrefs:async()=>{}};
   const discard=source.match(/^function discardSideUndo\(side\)\{[^\n]+/m)[0];
   const api=new Function(...Object.keys(deps),discard+'\nfunction updateUndoButton(){}\n'+code+'\nfunction requestSideReload(side,name){void reloadSideFromTavern(side,name);}watchTavernPresetEvents();return {save:saveSideToTavern,reload:reloadSideFromTavern};')(...Object.values(deps));
   return {state,inlineDrafts,requests,notices,confirmations,confirm:async choice=>{confirmations.at(-1).resolve(choice);await Promise.resolve();},...api,changed:()=>handlers.get('preset-changed')({apiId:'openai',name:'bound'})};

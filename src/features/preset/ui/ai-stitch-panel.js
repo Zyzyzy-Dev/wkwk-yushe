@@ -3,6 +3,7 @@ import {createIdentifier,findPromptOrderEntry,diffLines,clone} from '../core.js'
 import {makeStitchInput,stitchContext,assembleStitch,previewStitchSource} from '../ai-stitch/core.js';
 import {reviewStitchItem} from '../ai-stitch/review.js';
 import {groupModel,memberGroup} from '../native-groups.js';
+import {withImportedPromptGroups} from '../import-prompt-groups.js';
 import {stitchTimeoutMs} from '../ai-stitch/timeout.js';
 import {createStitchDraftControls} from './stitch-drafts.js';
 import {createDiagnosticsAction} from '../../../ui/diagnostics.js';
@@ -100,7 +101,7 @@ export function createAiStitchPanel({session:s,host,isCurrent,onBack,onSave,onAr
    }
   }
   async function load(name,enter=true){if(enter)columns.dataset.step='entries';st.name=name;drawNames();const request=++loading;entriesList.replaceChildren(node('p','正在读取条目…'));try{if(!st.cache.has(name)){const data=await host.request(kind==='preset'?'read-preset':'read-worldbook',{name});let items;
-    if(kind==='preset'){const meta=groupModel(data.extensions?.baibaiToolkit?.presetPromptGroups,'preset'),order=findPromptOrderEntry(data)?.order||[],ids=order.map(x=>typeof x==='string'?x:x.identifier),prompts=data.prompts||[],sorted=[...ids.map(id=>prompts.find(p=>p.identifier===id)).filter(Boolean),...prompts.filter(p=>!ids.includes(p.identifier))];items=sorted.filter(p=>!p.marker&&typeof p.content==='string').map(p=>{const gid=memberGroup(meta,'preset',p.identifier),g=meta.groups.find(g=>g.id===gid),row=order.find(x=>(typeof x==='string'?x:x.identifier)===p.identifier);return {sourceId:p.identifier,name:p.name||p.identifier,content:p.content,origin:name+' / '+p.identifier,sourceName:name,kind,groupId:gid,groupName:g?.name||'未分组',collapsed:g?.collapsed,disabled:p.enabled===false||row?.enabled===false||g?.enabled===false};});}
+    if(kind==='preset'){const meta=groupModel(withImportedPromptGroups(data).extensions?.baibaiToolkit?.presetPromptGroups,'preset'),order=findPromptOrderEntry(data)?.order||[],ids=order.map(x=>typeof x==='string'?x:x.identifier),prompts=data.prompts||[],sorted=[...ids.map(id=>prompts.find(p=>p.identifier===id)).filter(Boolean),...prompts.filter(p=>!ids.includes(p.identifier))];items=sorted.filter(p=>!p.marker&&typeof p.content==='string').map(p=>{const gid=memberGroup(meta,'preset',p.identifier),g=meta.groups.find(g=>g.id===gid),row=order.find(x=>(typeof x==='string'?x:x.identifier)===p.identifier);return {sourceId:p.identifier,name:p.name||p.identifier,content:p.content,origin:name+' / '+p.identifier,sourceName:name,kind,groupId:gid,groupName:g?.name||'未分组',collapsed:g?.collapsed,disabled:p.enabled===false||row?.enabled===false||g?.enabled===false};});}
     else items=Object.entries(data.entries||{}).filter(([,p])=>typeof p.content==='string').sort((a,b)=>(a[1].order??0)-(b[1].order??0)).map(([id,p])=>({sourceId:id,name:p.comment||p.name||id,content:p.content,origin:name+' / '+id,sourceName:name,kind,disabled:!!p.disable}));st.cache.set(name,items);}
     if(disposed||token!==picking||request!==loading)return;drawEntries();
    }catch(e){if(token===picking&&request===loading)entriesList.replaceChildren(node('p','读取失败：'+(e?.message||String(e))));}}

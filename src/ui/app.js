@@ -12,8 +12,8 @@ import {
   getRegexGroupModel,
   getRegexScripts,
   pairRegexScripts,
-  validatePreset as validate,
 } from '../features/preset/core.js';
+import { prepareEditorPreset, withImportedPromptGroups } from '../features/preset/import-prompt-groups.js';
 import { listProjects, readProject, writeProject, removeProject, readUiPreferences, writeUiPreferences } from './project-storage.js';
 import { buildSearchRows, plainSearchRows, normalizeSearchQuery } from '../features/preset/ui/search-highlight.js';
 import { applyReplacementPlan } from '../features/preset/text-replace.js';
@@ -434,7 +434,9 @@ async function loadProject(id){
   let data;
   try{data=await readProject(id);}catch(error){pcmToastr.error('项目加载失败：'+error.message);return;}
   if(!data){pcmToastr.warning('此项目已不存在');await refreshProjects();return;}
-  state.old=data.old;state.new=data.new;resetImportedGroups('old');resetImportedGroups('new');state.oldName=data.oldName||'';state.newName=data.newName||'';state.dragged={old:new Set(data.dragged?.old||[]),new:new Set(data.dragged?.new||[])};state.modified={old:new Set(data.modified?.old||[]),new:new Set(data.modified?.new||[])};state.filter=data.filter||{old:'all',new:'all'};state.projectId=data.id;restoreFormDrafts(data);state.history=[];updateUndoButton();state.activeId=null;state.activeSide=null;hideCompare();rebuildCache();renderAll(false);await refreshProjects();}
+  state.old=withImportedPromptGroups(data.old);
+  state.new=withImportedPromptGroups(data.new);
+  resetImportedGroups('old');resetImportedGroups('new');state.oldName=data.oldName||'';state.newName=data.newName||'';state.dragged={old:new Set(data.dragged?.old||[]),new:new Set(data.dragged?.new||[])};state.modified={old:new Set(data.modified?.old||[]),new:new Set(data.modified?.new||[])};state.filter=data.filter||{old:'all',new:'all'};state.projectId=data.id;restoreFormDrafts(data);state.history=[];updateUndoButton();state.activeId=null;state.activeSide=null;hideCompare();rebuildCache();renderAll(false);await refreshProjects();}
 async function deleteProject(id){
   if(!(await pcmConfirm('确定删除这个已保存项目吗？')))return;
   try{await removeProject(id);}catch(error){pcmToastr.error('项目删除失败：'+error.message);return;}
@@ -835,7 +837,7 @@ function shell(){let d=document.getElementById(APP_ID+'-dialog');if(d)return d;d
    有浮层（选择器/正则/变量面板/项目下拉）打开时应只关浮层。keydown 捕获先于原生 cancel 触发，preventDefault 即可拦截。 */d.addEventListener('keydown',e=>{if(e.key!=='Escape'||e.target.closest?.('.pcm-migration-modal'))return;const layers=document.querySelectorAll('.pcm-picker.open,.pcm-proj-drop.open');if(!layers.length)return;e.preventDefault();e.stopPropagation();layers.forEach(l=>{if(l.hasAttribute('data-regex-panel'))closeRegexPanel();else if(l.hasAttribute('data-worldbook-panel'))l.remove();else l.classList.remove('open');});d.classList.remove('pcm-regex-open','pcm-worldbook-open');});d.addEventListener('cancel',e=>{if(e.target===d){e.preventDefault();void requestPanelClose();}});d.addEventListener('close',()=>destroyPanel(d));document.body.append(d);viewportPinCleanup=setupViewportPin(d);installHeaderToggles();paneLayout=installPaneLayout(d,onHostEnvironment);installSyncScroll();refreshProjects();updateUndoButton();return d;}
 function column(side,title){const pane=el('section','pcm-pane');const head=el('header','pcm-pane-head');const info=el('div');info.append(el('h3','',title));if(side==='old'){const paneUndo=iconBtn('undo','撤回上一步操作',PCM_ICONS.undo);paneUndo.classList.add('pcm-pane-undo');info.append(paneUndo);}const filename=el('span','', '尚未导入');filename.dataset.fileName=side;info.append(filename);const actions=el('div','pcm-actions');const importLabel=el('label','menu_button pcm-import');importLabel.title='导入预设 JSON 文件';const impIcon=el('span','pcm-btn-icon');impIcon.innerHTML=PCM_ICONS.import;importLabel.append(impIcon,el('span','pcm-btn-text','导入'));const input=el('input');input.type='file';input.accept='.json,application/json';input.dataset.file=side;importLabel.append(input);const exportBtn=btn('导出','export','pcm-primary',side);exportBtn.title='导出当前版本的预设 JSON 文件';const expIcon=el('span','pcm-btn-icon');expIcon.innerHTML=PCM_ICONS.exportIcon;exportBtn.textContent='';exportBtn.append(expIcon,el('span','pcm-btn-text','导出'));const tavernBtn=btn('','pull-tavern','',side);tavernBtn.append(el('span','pcm-btn-text','酒馆预设'),el('span','pcm-btn-tavern-short','酒馆'));actions.append(tavernBtn);actions.append(importLabel,btn('保存','save-tavern','',side),exportBtn);const varBtn=btn('变量','manage-vars','',side);varBtn.title='打开「获取变量」面板：检查哪些条目的变量没写进总条目（可一键写入）、直接编辑保存总条目原文；可切换至「引用变量」界面';actions.append(varBtn);head.append(info,actions);pane.append(head);const tools=el('div','pcm-tools');const search=el('input');search.type='search';search.placeholder='搜索名称、ID 或正文';search.dataset.search=side;const select=makePresetFilter(side);const worldbookBtn=btn('世界书','manage-worldbook','',side);worldbookBtn.title='将世界书条目缝合到这一侧预设';const groupBtn=btn('分组','new-group','pcm-new-group',side);groupBtn.disabled=!state[side];groupBtn.title='选择首尾条目，将整段归为一组';const reserved=btn('单栏','single-view','pcm-single-toggle',side);reserved.setAttribute('aria-pressed','false');const replaceBtn=btn('替换','text-replace','pcm-replace-toggle',side);replaceBtn.title='查找替换这一侧预设的正文或名称';replaceBtn.setAttribute('aria-expanded','false');tools.append(search,replaceBtn,select,reserved,btn('AI缝合','ai-stitch','',side),groupBtn,worldbookBtn);pane.append(tools);const summary=el('div','pcm-summary','导入后显示条目');summary.dataset.summary=side;pane.append(summary);const list=el('div','pcm-list');list.dataset.list=side;pane.append(list);return pane;}
 function replaceImportedPreset(side,preset,fileName,tavernSource){
-  state[side]=validate(preset);
+  state[side]=prepareEditorPreset(preset);
   discardSideUndo(side);
   resetImportedGroups(side);state.modified[side].clear();state.dragged[side].clear();
   state[side+'Name']=fileName;state.tavernSource[side]=tavernSource;state.dirty[side]=false;
@@ -879,7 +881,7 @@ function valueText(value){if(value===undefined)return'此版本没有该条目';
 function appendDiff(head){const tog=el('label','pcm-free-select pcm-diff-toggle'),cb=el('input');cb.type='checkbox';cb.checked=state.showDiff;cb.dataset.toggleDiff='';tog.append(cb,el('span','','正文差异'));head.append(tog);}
 /* 保存回酒馆预设本体：iframe 只把纯数据发给宿主桥；宿主模块调用 preset-manager.savePreset，
    再把酒馆内存中的最新预设克隆返回。仅对「酒馆预设」载入的一侧有效；本地文件仍需导出。 */
-function applyTavernPreset(side,name,fresh){if(!fresh)return false;state[side]=validate(clone(fresh));state[side+'Name']=name+'.json';state.dirty[side]=false;state.modified[side].clear();state.dragged[side].clear();rebuildCache();renderAll();return true;}
+function applyTavernPreset(side,name,fresh){if(!fresh)return false;state[side]=prepareEditorPreset(clone(fresh));state[side+'Name']=name+'.json';state.dirty[side]=false;state.modified[side].clear();state.dragged[side].clear();rebuildCache();renderAll();return true;}
 const savingPresetSides=new Set(),savingPresetNames=new Set();
 function isSideSavePending(side){return savingPresetSides.has(side);}
 function hasPendingInlineDrafts(side){return (state[side]?.prompts||[]).some(prompt=>isPendingPromptDraft(prompt,inlineDrafts.get(prompt)));}

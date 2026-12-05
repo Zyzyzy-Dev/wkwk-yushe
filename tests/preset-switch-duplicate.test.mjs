@@ -1,8 +1,9 @@
 // 编辑器真实入口回归：换预设按栏隔离撤回，复制继承当前注入顺序的状态。
 import test from 'node:test';
+import {prepareEditorPreset} from '../src/features/preset/import-prompt-groups.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {clone, findPromptOrderEntry, validatePreset} from '../src/features/preset/core.js';
+import {clone, findPromptOrderEntry} from '../src/features/preset/core.js';
 
 const source = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 function functionSource(name) {
@@ -21,7 +22,7 @@ function harness() {
   const state = {old:fixture(), new:fixture(), dirty:{}, tavernSource:{}, history:[], modified:{old:new Set(),new:new Set()}, dragged:{old:new Set(),new:new Set()}};
   const button = {}, notices = [], picked = new Map([['B',fixture()]]);
   const functions = ['pushUndo','updateUndoButton','undoLast','onTavernPickerClick','chooseTavernPreset','loadFile','moveSnapshot','duplicatePrompt','promptEnabled','replaceImportedPreset','discardSideUndo'];
-  const deps = {state, clone, validate:validatePreset, promptOrderEntry:findPromptOrderEntry, listOrderIndex:{},
+  const deps = {state, clone, prepareEditorPreset, promptOrderEntry:findPromptOrderEntry, listOrderIndex:{},
     byId:side=>new Map(state[side].prompts.map(p=>[p.identifier,p])), createIdentifier:()=>'copy',
     getBaiBaiGroupState:()=>null, tavernPresetPickerData:picked,
     document:{querySelector:()=>null, querySelectorAll:()=>[button]}, pcmToastr:{success(){}, error:e=>notices.push(e)},

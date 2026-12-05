@@ -1,5 +1,6 @@
 // 顶部保存真实函数回归：未提交表单先确认，取消/检查零请求，异步编辑和切换均保留草稿。
 import test from 'node:test';
+import {prepareEditorPreset} from '../src/features/preset/import-prompt-groups.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {isPendingPromptDraft,buildPresetDraftSnapshot} from '../src/features/preset/entry-drafts.js';
@@ -23,7 +24,7 @@ function harness() {
   const inlineDrafts = new WeakMap(), requests = [], applied = [], notices = [], errors = [], confirmations = [], markerRefreshes = [];
   let controlSyncs=0, prefSaves=0;
   const dependencies = {
-    state, inlineDrafts, clone: structuredClone, validate: value => value,isPendingPromptDraft,buildPresetDraftSnapshot,
+    state, inlineDrafts, clone: structuredClone, prepareEditorPreset,isPendingPromptDraft,buildPresetDraftSnapshot,
     host: {request: (type, payload) => { requests.push({type, payload}); return response; }},
     pcmToast: (message, kind) => notices.push({message, kind}),
     console: {error: (...args) => errors.push(args)},
