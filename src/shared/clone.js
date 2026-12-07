@@ -14,7 +14,13 @@ export function clone(value) {
     if (seen.has(input)) return seen.get(input);
     const proto = Object.getPrototypeOf(input);
     const array = Array.isArray(input);
-    if (!array && proto !== Object.prototype && proto !== null) {
+    // Other extensions may create reactive records inside an iframe. Its Object
+    // prototype has a different identity, although the record is still plain data.
+    const plain = proto === null || proto === Object.prototype
+      || (Object.getPrototypeOf(proto) === null && Object.hasOwn(proto, 'constructor')
+        && typeof proto.constructor === 'function'
+        && Function.prototype.toString.call(proto.constructor) === Function.prototype.toString.call(Object));
+    if (!array && !plain) {
       if (typeof native === 'function') { const output = native(input); seen.set(input,output); return output; }
       throw new TypeError('当前环境不能克隆此配置类型');
     }

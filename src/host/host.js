@@ -720,7 +720,7 @@ function snapshotLocation(env) {
   return {ctx,group,character,characterKey,chatId,scope,presetName};
 }
 
-function snapshotContext(env) {
+function snapshotContext(env, includeResources = false) {
   const {ctx,group,character,characterKey,chatId,scope,presetName}=snapshotLocation(env);
   const metadata = env.script.chat_metadata || ctx.chatMetadata;
   const store = snapshotStore(env);
@@ -733,6 +733,8 @@ function snapshotContext(env) {
     chatBindingId: metadata?.[SNAPSHOT_KEY]?.snapshotId || null,
     characterBindingId: characterKey && Object.hasOwn(store.characterBindings, characterKey) ? store.characterBindings[characterKey] : null,
   };
+  // 只有列表和编辑页展示当前资源。事务中的聊天／预设核对无需反复遍历正则正文。
+  if (!includeResources) return context;
   context.resources = snapshotResourceSummary(env, context);
   const permissions = env.extensions.extension_settings;
   context.regexAuthorization = [
@@ -800,7 +802,7 @@ function snapshotRegexGroups(env,scope,presetName,preset) {
   return scopes?.[key]||(scope==='preset'?preset?.extensions?.baibaiToolkit?.regexGroups:null);
 }
 async function readSnapshotEditor(env, payload) {
-  const context=snapshotContext(env);
+  const context=snapshotContext(env,!payload.presetName && !payload.names);
   assertSnapshotContext(env,payload.contextKey);
   await waitSnapshotPreset(env,context);await settleBaiBai(env,context);assertSnapshotIdle(env);
   if(payload.presetName)return snapshotPresetDraft(env,payload.presetName,snapshotSettings(env).orderCharacterId);
@@ -907,7 +909,7 @@ function selectedSnapshotWorlds(env) {
 }
 
 async function snapshotList(env) {
-  const store = snapshotStore(env), context = snapshotContext(env);
+  const store = snapshotStore(env), context = snapshotContext(env,true);
   try {context.reasoning=(await readSnapshotReasoning()).current;} catch(error) {context.reasoningError=error.message;}
   try {context.presetNames = snapshotPresetNames(env.manager);} catch {context.presetNames = null;}
   const active = resolveSnapshotBinding(store, context.canBindChat ? context.chatBindingId : null, context.characterKey);
@@ -1047,7 +1049,7 @@ function patchSnapshotRegexArray(current, saved, scope) {
   return current;
 }
 function rollbackSnapshotRegexArray(current, before, after, scope) {
-  const old=new Map(captureRegexSwitches(before).map(item=>[item.id,item.enabled]));
+  const old=new Map(before.map(item=>[item.id,item.enabled]));
   const expected=new Map(captureRegexSwitches(after).map(item=>[item.id,item.enabled]));
   const restore=captureRegexSwitches(current).filter(item=>old.has(item.id)&&old.get(item.id)!==expected.get(item.id)&&item.enabled===expected.get(item.id)).map(item=>({...item,enabled:old.get(item.id)}));
   patchSnapshotRegexArray(current,restoreRegexSwitches(restore,current).scripts,scope);
@@ -1078,7 +1080,9 @@ function syncSnapshotRegexCaches(env, context, plans, journal) {
       const records=array.filter(record=>{if(seen.has(record))return false;seen.add(record);return true;});
       if(!records.length)continue;
       const owner={apiId:'openai',presetName:context.presetName};
-      const before=clone(records),after=scope==='preset'?restorePresetRegex(capturePresetRegex(plans[scope].scripts,owner),records,owner).scripts:restoreRegexSwitches(captureRegexSwitches(plans[scope].scripts),records).scripts;
+      // Rollback owns only switches. Never clone reactive UI/cache metadata merely
+      // to retain the previous enabled state; preset records journal their fields.
+      const before=scope==='preset'?null:captureRegexSwitches(records),after=scope==='preset'?restorePresetRegex(capturePresetRegex(plans[scope].scripts,owner),records,owner).scripts:restoreRegexSwitches(captureRegexSwitches(plans[scope].scripts),records).scripts;
       if(scope==='preset')journalPresetRegex(records,after,owner,journal);
       else journal.push(async()=>rollbackSnapshotRegexArray(records,before,after,scope));
       patchSnapshotRegexArray(records,after,scope);
@@ -1133,7 +1137,8 @@ async function prepareSnapshotResources(env, snapshot, context, allowMissingWorl
     if (snapshot.importedShare===true) assertNoShareConflicts(shareBookChecks(saved,shareBookIndex(current)));
     const plan=restoreWorldEntries(saved,current);syncSnapshotOriginalBook(env,plan.data,saved);
     if (plan.missing.length) warnings.push(saved.name+' 已跳过缺失条目：'+plan.missing.join('、'));
-    books.push({name:saved.name,before:clone(current),after:plan.data});
+    // The verified disk read is already detached JSON, including current content.
+    books.push({name:saved.name,before:disk,after:plan.data});
   }
   assertSnapshotScope(env,context.scope,context.presetName);
   return {resources,books,warnings,scope};
@@ -1148,7 +1153,7 @@ async function applySnapshotResources(env, prepared, context, journal) {
     regexPlans[scope]=restoreRegexSwitches(resources.regex[scope],sources[scope]);
     if (regexPlans[scope].missing.length) warnings.push('已跳过缺失的'+({global:'全局',preset:'预设',character:'角色'}[scope])+'正则：'+regexPlans[scope].missing.join('、'));
   }
-  const previousGlobal=clone(sources.global);
+  const previousGlobal=captureRegexSwitches(sources.global);
   journal.push(async()=>{
     // 回滚持有的原始记录引用，不把整个新聊天/新预设设置替换成旧副本。
     // 正则只有两种状态：若已被外部改回原值，不再写入。
@@ -1431,15 +1436,21 @@ async function applySettingsSnapshot(env, snapshot, payload, automatic = false) 
   assertSnapshotScope(env, context.scope, targetName);
   const switchUndos=[], journal=[];
   let resourceWarnings=[],worldsApplied=false;
+  let step='同步预设开关';
   try {
     if (included.preset) patchSnapshotSwitches(env,plan,orderCharacterId,switchUndos);
+    step='同步预设正则';
     if(included.presetRegex)resourceWarnings.push(...applySnapshotPresetRegex(env,snapshot.presetRegex,target,journal));
+    step='同步世界书和全局正则';
     resourceWarnings.push(...await applySnapshotResources(env,prepared,target,journal));
     assertSnapshotScope(env,context.scope,targetName);
     if (included.worlds) {worldsApplied=true;setSnapshotWorlds(env, plan.worldNames);}
+    step='应用推理设置';
     if (reasoning) journal.push(reasoning.apply(snapshot.reasoning));
+    step='保存并核对酒馆设置';
     await saveSnapshotSettings(env, true, reasoning);
     assertSnapshotScope(env, context.scope, targetName);
+    step='刷新预设列表';
     if (included.preset) await refreshSnapshotPrompts(env);
     assertSnapshotScope(env, context.scope, targetName);
   } catch (cause) {
@@ -1466,7 +1477,8 @@ async function applySettingsSnapshot(env, snapshot, payload, automatic = false) 
       const name=snapshotLocation(env).presetName;
       if (name) presetStatus='当前预设为「'+name+'」';
     } catch { /* 获取预设名失败时仍要报告应用失败的原因。 */ }
-    const error=new Error([reason(cause),...recoveryIssues,presetStatus+'，未确认快照全部应用'].join('；'),{cause});
+    const message=cause?.name==='DataCloneError' ? step+'时无法复制配置。'+reason(cause) : reason(cause);
+    const error=new Error([message,...recoveryIssues,presetStatus+'，未确认快照全部应用'].join('；'),{cause});
     error.name=cause?.name || 'Error';
     if (error.name==='SnapshotContextChanged' && (journal.length || recoveryIssues.length)) error.name='SnapshotPartialApply';
     throw error;

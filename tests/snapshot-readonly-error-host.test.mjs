@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as snapshots from '../src/features/snapshot/snapshot.js';
 import * as resources from '../src/features/snapshot/snapshot-resources.js';
+import {clone} from '../src/shared/clone.js';
 
 const source=readFileSync(new URL('../src/host/host.js',import.meta.url),'utf8');
 const start=source.indexOf('const SNAPSHOT_KEY ='), end=source.indexOf('async function installSnapshotBindings(');
@@ -47,7 +48,7 @@ function fixture({applyError,rollbackErrors={},rollbackSaveError,beforeWorldWrit
     if(!rollingBack) await beforeWorldWrite?.(body.name, options.signal);
     books.set(body.name,structuredClone(body.data));return {ok:true};
   };
-  const dependencies={...snapshots,...resources,clone:structuredClone,fixtureEnv:env,nativeGroupController:null,
+  const dependencies={...snapshots,...resources,clone,fixtureEnv:env,nativeGroupController:null,
     globalThis:{},document:{querySelector:()=>null,getElementById:()=>null},setTimeout:setTimer,clearTimeout,
     API_BINDINGS_KEY:'bindings',readSnapshotReasoning:async()=>{throw Error('fixture has no reasoning');},
     readPresetByName:()=>preset,fetch};
@@ -60,6 +61,16 @@ function originalCause(error,original) {
   for(let current=error,depth=0;current && depth<5;current=current.cause,depth++)if(current===original)return true;
   return false;
 }
+
+test('显示当前正则时读取角色规则，应用快照时核对聊天不再重复读取其正文',async()=>{
+  const f=fixture();
+  let reads=0;
+  const rule={id:'unused',get findRegex(){reads++;return 'character';}};
+  f.env.script.characters=[{name:'角色',avatar:'a.png',data:{extensions:{regex_scripts:[rule]}}}];
+  f.env.script.this_chid=0;
+  await f.apply();
+  assert.equal(reads,1);
+});
 function assertRestored(f,{failedBooks=[]}={}) {
   assert.equal(f.preset.prompt_order[0].order[0].enabled,true);
   assert.equal(f.preset.extensions.regex_scripts[0].disabled,false);
@@ -83,6 +94,18 @@ test('冻结的 Error 保留原始原因，恢复提示不修改原错误',async
   const original=Object.freeze(new Error('不可修改的保存失败')),f=fixture({applyError:original});
   await assert.rejects(f.apply(),error=>{assert.match(error.message,/不可修改的保存失败/);assert.match(error.message,/未确认快照全部应用/);assert.ok(originalCause(error,original));return true;});
   assert.equal(original.message,'不可修改的保存失败');assertRestored(f);assert.equal(f.state.saves,2);
+});
+
+test('酒馆保存仍返回复制错误时显示失败步骤并保留原始错误',async()=>{
+  const original=new DOMException('could not be cloned','DataCloneError');
+  const f=fixture({applyError:original});
+  await assert.rejects(f.apply(),error=>{
+    assert.equal(error.name,'DataCloneError');
+    assert.equal(error.cause,original);
+    assert.match(error.message,/保存并核对酒馆设置.*could not be cloned/);
+    return true;
+  });
+  assertRestored(f);
 });
 
 test('世界书写入超过本地时限时说明是哪本书，恢复前一本书，并保留超时分类',async()=>{
