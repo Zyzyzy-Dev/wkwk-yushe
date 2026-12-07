@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildSnapshotShare, readSnapshotShare, makeImportedSnapshots, MAX_SNAPSHOT_SHARE_COUNT, MAX_SNAPSHOT_SHARE_BYTES} from '../src/features/snapshot/snapshot-share.js';
 import {validateSnapshot} from '../src/features/snapshot/snapshot.js';
+import {captureWorldEntries,restoreWorldEntries} from '../src/features/snapshot/snapshot-resources.js';
 
 function fixture(){
   return {
@@ -109,4 +110,35 @@ test('incoming malformed preset node cannot become a persistent local snapshot',
   const bundle=buildSnapshotShare([fixture()]);
   for(const node of [NaN,Infinity,'',{},null]) assert.throws(()=>makeImportedSnapshots(bundle,[],node));
   assert.equal(makeImportedSnapshots(bundle,[],'0')[0].orderCharacterId,'0');
+});
+
+test('捕获的数字文本和空深度可分享往返，并按接收方 UID 恢复且不改输入',()=>{
+  const source={entries:{3:{uid:3,comment:'合成词条',content:'来源正文',disable:true,
+    position:'before_char',depth:null,order:' 125 ',probability:'45.5',extensions:{position:'4'}}}};
+  const sourceBefore=structuredClone(source),local=fixture();
+  local.resources.worldEntries=[captureWorldEntries('书',source)];
+  const localBefore=structuredClone(local),bundle=buildSnapshotShare([local]),wire=JSON.parse(JSON.stringify(bundle)),wireBefore=structuredClone(wire);
+  const [portable]=readSnapshotShare(wire),[imported]=makeImportedSnapshots(wire,[],42);
+  const expected={disable:true,position:4,depth:null,order:125,probability:45.5};
+  assert.deepEqual(portable.resources.worldEntries[0].entries[0].settings,expected);
+  assert.deepEqual(imported.resources.worldEntries[0].entries[0].settings,expected);
+  assert.equal(validateSnapshot(imported),imported);
+  const current={entries:{3:{uid:3,comment:'接收方标题',content:'接收方正文',disable:false,position:0,depth:8},4:{uid:4,content:'接收方新增'}}};
+  const currentBefore=structuredClone(current),restored=restoreWorldEntries(imported.resources.worldEntries[0],current);
+  assert.deepEqual(restored.missing,[]);assert.equal(restored.data.entries[3].depth,null);assert.equal(restored.data.entries[3].position,4);
+  assert.equal(restored.data.entries[3].comment,'接收方标题');assert.equal(restored.data.entries[3].content,'接收方正文');
+  assert.deepEqual(restored.data.entries[4],current.entries[4]);
+  assert.deepEqual(source,sourceBefore);assert.deepEqual(local,localBefore);assert.deepEqual(current,currentBefore);assert.deepEqual(wire,wireBefore);
+});
+
+test('无法识别的位置不能通过导出或分享导入变成可应用的快照',()=>{
+  for(const position of ['',null,{},'8']) {
+    const local=fixture();local.resources.worldEntries[1].entries[0].settings.position=position;
+    const localBefore=structuredClone(local);
+    assert.throws(()=>buildSnapshotShare([local]),/position/);assert.deepEqual(local,localBefore);
+    const wire=buildSnapshotShare([fixture()]);wire.snapshots[0].resources.worldEntries[0].entries[0].settings.position=position;
+    const wireBefore=structuredClone(wire),existing=[{id:'existing',name:'原方案'}],existingBefore=structuredClone(existing);
+    assert.throws(()=>readSnapshotShare(wire),/position/);assert.throws(()=>makeImportedSnapshots(wire,existing),/position/);
+    assert.deepEqual(wire,wireBefore);assert.deepEqual(existing,existingBefore);
+  }
 });

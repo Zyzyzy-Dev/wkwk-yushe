@@ -26,6 +26,18 @@ const runtime=[
   range('function patchSnapshotSwitches','async function installSnapshotBindings'),
 ].join('\n');
 const key='preset_compare_snapshots', links='preset_compare_api_snapshot_links';
+test('应用世界书配置只同步快照记录的位置，保留后来新增条目的角色卡原始数据',()=>{
+  const sync=new Function(range('function syncSnapshotOriginalBook','async function writeSnapshotCharacterRegex')+';return syncSnapshotOriginalBook;')();
+  const writes=[];
+  const env={world:{originalWIDataKeyMap:{position:'extensions.position',depth:'extensions.depth'},
+    setWIOriginalDataValue:(_data,uid,path,value)=>writes.push([uid,path,value])}};
+  const current={originalData:{},entries:{0:{uid:0,position:'0',depth:3},1:{uid:1,position:7},2:{uid:2,position:null}}};
+  const saved={name:'示例',entries:[{uid:'0',settings:{position:0}},{uid:'1',settings:{disable:true}}]};
+  const {data}=resources.restoreWorldEntries(saved,current);
+  sync(env,data,saved);
+  assert.deepEqual(writes,[[0,'extensions.position',0],[0,'position','before_char'],[1,'enabled',false]]);
+  assert.equal(current.entries[0].position,'0');
+});
 const globalScript={id:'global',scriptName:'全局',findRegex:'x'};
 const presetScript={id:'preset',scriptName:'预设规则',findRegex:'y'};
 const groups={groups:[{id:'g',name:'第一组'}]};

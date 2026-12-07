@@ -1,5 +1,5 @@
 // 快照草稿编辑页：独立编辑预设/正则分组、世界书挂载和条目开关及推理设置，正文只读，保存前不改变宿主。
-import {regexGroupState, toggleRegexGroup} from '../snapshot-resources.js';
+import {regexGroupState, toggleRegexGroup, snapshotWorldNumberIssue} from '../snapshot-resources.js';
 import {snapshotPresetSections, snapshotScope} from '../snapshot.js';
 import {createSnapshotScopePicker} from './snapshot-scope.js';
 import {createSnapshotReasoningForm} from './snapshot-reasoning-form.js';
@@ -228,9 +228,24 @@ export function createSnapshotEditor({host, model, existingId, onCancel, onSaved
   function createBookView(book){
     const section=node('details','pcm-snapshot-book');section.dataset.book=book.name;
     section.append(node('summary','',book.name+' · '+book.entries.length+' 条'));
-    for(const entry of book.entries)section.append(createWorldEntry(book,entry));
+    let firstIssue='', issueCount=0;
+    for(const entry of book.entries){
+      const issue=snapshotWorldNumberIssue(book.name,entry);
+      const row=createWorldEntry(book,entry);
+      if(issue){
+        if(!firstIssue)firstIssue=issue;
+        issueCount++;
+        row.querySelector('summary').append(node('small','pcm-snapshot-notice','需核对'));
+        row.append(node('p','pcm-snapshot-notice',issue));
+      }
+      section.append(row);
+    }
     if(!book.entries.length)section.append(node('p','pcm-snapshot-notice','这本世界书没有条目'));
-    return section;
+    if(!firstIssue)return section;
+    const wrapper=node('div');
+    const count=issueCount>1?'这本书有 '+issueCount+' 个条目需要核对。':'';
+    wrapper.append(node('p','pcm-snapshot-notice',count+firstIssue),section);
+    return wrapper;
   }
   function createWorldEntry(book,entry){
     const row=node('details','pcm-snapshot-world-entry');row.dataset.uid=entry.uid;

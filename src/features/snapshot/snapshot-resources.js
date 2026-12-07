@@ -30,20 +30,51 @@ function worldRecords(data) {
   });
   unique(records,'uid'); return records;
 }
+const worldNumberLabels = {position:'插入位置', depth:'深度', order:'顺序', probability:'概率'};
+function decimalValue(value) {
+  if (typeof value !== 'string') return value;
+  const text=value.trim();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return value;
+  const number=Number(text);
+  return Number.isFinite(number) ? number : value;
+}
+// 只修改宿主／旧快照配置的副本。标准字符卡位置较粗，extensions.position 可记录更准确的位置。
+function normalizedWorldSettings(source) {
+  const settings=copy(source);
+  if (!object(settings)) return settings;
+  for (const field of Object.keys(worldNumberLabels)) {
+    if (typeof settings[field] !== 'string') continue;
+    if (field !== 'position') { settings[field]=decimalValue(settings[field]); continue; }
+    const raw=settings.position.trim();
+    const alias=raw==='before_char' || raw==='after_char';
+    const position=alias ? decimalValue(settings.extensions?.position ?? (raw==='before_char'?0:1)) : decimalValue(raw);
+    if (Number.isInteger(position) && position>=0 && position<=7) settings.position=position;
+  }
+  return settings;
+}
+export function snapshotWorldNumberIssue(bookName, entry) {
+  const settings=entry.settings;
+  for (const [key,label] of Object.entries(worldNumberLabels)) {
+    if (settings[key]===undefined || Number.isFinite(settings[key]) || (key==='depth' && settings[key]===null)) continue;
+    return '世界书「'+bookName+'」条目「'+(entry.name || entry.uid)+'」（UID '+entry.uid+'）的'+label+'无法识别。请在酒馆世界书编辑器中重新设置'+label+'，保存后重新打开快照编辑器。若本次只保存其他设置，可取消勾选整个世界书范围。';
+  }
+  return '';
+}
 export function captureWorldEntries(name, data) {
   return {name, entries:worldRecords(data).map(({uid,entry}) => ({
     uid, name:String(entry.comment || uid),
-    settings:copy(Object.fromEntries(Object.entries(entry).filter(([key])=>!contentFields.has(key)))),
+    settings:normalizedWorldSettings(Object.fromEntries(Object.entries(entry).filter(([key])=>!contentFields.has(key)))),
   }))};
 }
 export function restoreWorldEntries(saved, current) {
   const data=copy(current), records=new Map(worldRecords(data).map(record=>[record.uid,record]));
   unique(saved.entries,'uid'); const missing=[];
   for (const item of saved.entries) {
-    validateWorldSettings(item.settings);
+    const settings=normalizedWorldSettings(item.settings);
+    validateWorldSettings(saved.name,{...item,settings});
     const record=records.get(item.uid);
     if (!record) {missing.push(item.name || item.uid);continue;}
-    Object.assign(record.entry,copy(item.settings));
+    Object.assign(record.entry,settings);
   }
   return {data,missing};
 }
@@ -158,7 +189,7 @@ export function toggleRegexGroup(entries, memberIds, enabled) {
 
 // v1 只迁移明确记录的全局挂载及其配置；附加书既不回填也不应用。
 // 白名单输出让 editor.content/groupId 等展示字段永远无法进入持久快照。
-export function normalizeSnapshotResources(resources) {
+export function normalizeSnapshotResources(resources, options) {
   if (!object(resources)) throw new Error('快照资源格式无效');
   if(!Array.isArray(resources.worlds?.global)||!Array.isArray(resources.worldEntries)||['global','preset','character'].some(scope=>!Array.isArray(resources.regex?.[scope])))throw new Error('快照资源配置不完整');
   if (resources.version !== undefined && resources.version !== 1 && resources.version !== 2) throw new Error('快照资源版本不受支持');
@@ -170,12 +201,13 @@ export function normalizeSnapshotResources(resources) {
   const normalized = {
     version:2,
     worlds:{global:copy(resources.worlds?.global || [])},
-    worldEntries:(resources.worldEntries || []).filter(book => resources.worlds?.global?.includes(book.name)).map(book => ({name:book.name,entries:book.entries.map(entry => ({uid:entry.uid,name:entry.name || entry.uid,settings:copy(entry.settings)}))})),
+    worldEntries:(resources.worldEntries || []).filter(book => resources.worlds?.global?.includes(book.name)).map(book => ({name:book.name,entries:book.entries.map(entry => ({uid:entry.uid,name:entry.name || entry.uid,settings:normalizedWorldSettings(entry.settings)}))})),
     regex:{global:(resources.regex?.global || []).map(({id,name,enabled}) => ({id,name:name || id,enabled})),preset:[],character:[]},
   };
-  return validateSnapshotResources(normalized);
+  return validateSnapshotResources(normalized, options);
 }
-function validateWorldSettings(settings) {
+function validateWorldSettings(bookName, entry, editing = false) {
+  const settings=entry.settings;
   if (!object(settings)) throw new Error('世界书配置格式无效');
   safeJson(settings);
   if (Object.keys(settings).some(key=>contentFields.has(key))) throw new Error('快照只保存条目配置，不能修改正文、名称或 UID');
@@ -184,10 +216,13 @@ function validateWorldSettings(settings) {
     if (field === 'delayUntilRecursion' && typeof settings[field] === 'number') continue;
     if (settings[field] !== undefined && typeof settings[field] !== 'boolean') throw new Error('世界书 '+field+' 必须是布尔值');
   }
-  for (const field of ['position','depth','order','probability']) if (settings[field] !== undefined && !Number.isFinite(settings[field])) throw new Error('世界书 '+field+' 必须是数字');
+  if (!editing) {
+    const issue=snapshotWorldNumberIssue(bookName,entry);
+    if (issue) throw new Error(issue);
+  }
   for (const field of ['key','keysecondary']) if (settings[field] !== undefined && (!Array.isArray(settings[field]) || settings[field].some(key=>typeof key!=='string'))) throw new Error('世界书关键词必须是文本数组');
 }
-export function validateSnapshotResources(resources) {
+export function validateSnapshotResources(resources, {editing = false} = {}) {
   if (!object(resources) || !object(resources.worlds) || !object(resources.regex)) throw new Error('快照资源格式无效');
   safeJson(resources);
   if (resources.version !== undefined && resources.version !== 1 && resources.version !== 2) throw new Error('快照资源版本不受支持');
@@ -202,7 +237,7 @@ export function validateSnapshotResources(resources) {
   for (const book of resources.worldEntries) {
     if (!names.has(book.name)) throw new Error('世界书配置与挂载列表不一致');
     unique(book.entries,'uid');
-    for (const entry of book.entries) validateWorldSettings(entry.settings);
+    for (const entry of book.entries) validateWorldSettings(book.name,entry,editing);
   }
   if (resources.worldEntries.length!==names.size) throw new Error('所选世界书配置尚未读取完成');
   for (const scope of ['global','preset','character']) {

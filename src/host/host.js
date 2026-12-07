@@ -775,12 +775,12 @@ async function snapshotReadBooks(env, names, context, includeContent=false) {
   }
   return books;
 }
-async function snapshotCaptureResources(env, context, scope = {worlds:true,regex:true}) {
+async function snapshotCaptureResources(env, context, scope = {worlds:true,regex:true}, options) {
   const resources=clone(snapshotResourceSummary(env,context));
   resources.version=2;resources.worlds={global:scope.worlds ? resources.worlds.global : []};
   resources.regex={global:scope.regex ? resources.regex.global : [],preset:[],character:[]};
   resources.worldEntries=await snapshotReadBooks(env,resources.worlds.global,context);
-  return validateSnapshotResources(resources);
+  return validateSnapshotResources(resources, options);
 }
 function snapshotPresetDraft(env, presetName, orderCharacterId) {
   const selected=snapshotContext(env).presetName===presetName;
@@ -823,7 +823,7 @@ async function readSnapshotEditor(env, payload) {
   }
   delete draft.regex;delete draft.editor;
   if(!draft.resources){
-    draft.resources=await snapshotCaptureResources(env,context);
+    draft.resources=await snapshotCaptureResources(env,context,undefined,{editing:true});
     if(existing){
       warnings.push('旧快照未保存世界书条目配置和正则，本次已从当前设置补齐；请检查后保存。');
       draft.resources.worlds.global=[...draft.worldNames];
@@ -833,7 +833,8 @@ async function readSnapshotEditor(env, payload) {
     }else draft.worldNames=[...draft.resources.worlds.global];
   }
   if(draft.resources.worlds.character?.length||draft.resources.worlds.chat?.length)warnings.push('快照现在仅保存全局世界书，旧版角色与聊天附加挂载不再应用。');
-  draft.resources=normalizeSnapshotResources(draft.resources);
+  // 编辑时可查看并取消有问题的世界书；保存、分享和应用仍严格校验所选范围。
+  draft.resources=normalizeSnapshotResources(draft.resources,{editing:true});
   const preset=draft.presetName===context.presetName?env.openai.oai_settings:readPresetByName(env.manager,draft.presetName);
   if(!preset)throw new Error('找不到预设「'+draft.presetName+'」');
   if (!draft.scope.regex) draft.resources.regex={global:captureRegexSwitches(snapshotRegexSources(env,preset).global),preset:[],character:[]};
@@ -1008,18 +1009,23 @@ async function saveSnapshotMetadata(env, context, metadata, verifyWorld = false)
   if (verifyWorld && (persisted[0]?.chat_metadata?.[worldKey] || null)!==expectedWorld) throw new Error('未确认聊天世界书保存成功');
 }
 
-async function writeSnapshotResource(env, url, body) {
+async function writeSnapshotResource(env, url, body, label) {
   const getHeaders=env.script.getRequestHeaders || globalThis.SillyTavern?.getContext?.().getRequestHeaders;
   if (typeof getHeaders!=='function') throw new Error('酒馆未提供资源保存接口');
   const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),8000);
   try {
     const response=await fetch(url,{method:'POST',headers:getHeaders(),body:JSON.stringify(body),signal:abort.signal});
-    if (!response.ok) throw new Error('资源保存失败（HTTP '+response.status+'）');
+    if (!response.ok) throw new Error(label+'保存失败（HTTP '+response.status+'）');
+  } catch (cause) {
+    if (!abort.signal.aborted) throw cause;
+    const error=new Error(label+'保存等待超时（8 秒），请先核对酒馆中的保存结果',{cause});
+    error.name='TimeoutError';
+    throw error;
   } finally {clearTimeout(timer);}
 }
 async function writeSnapshotBook(env, name, data) {
   // 直接调用原生端点以检查 HTTP 状态，避免 saveWorldInfo 取消其他书的共享延迟保存。
-  await writeSnapshotResource(env,'/api/worldinfo/edit',{name,data});
+  await writeSnapshotResource(env,'/api/worldinfo/edit',{name,data},'世界书「'+name+'」');
   const persisted=await readSnapshotPersistence(env,'/api/worldinfo/get',{name});
   if (JSON.stringify(persisted)!==JSON.stringify(data)) throw new Error('世界书「'+name+'」保存核验失败');
   env.world.worldInfoCache.set(name,clone(data));
@@ -1079,18 +1085,21 @@ function syncSnapshotRegexCaches(env, context, plans, journal) {
     }
   }
 }
-function syncSnapshotOriginalBook(env, data) {
+function syncSnapshotOriginalBook(env, data, saved) {
   if (!data.originalData || typeof env.world.setWIOriginalDataValue!=='function') return;
-  for (const entry of Object.values(data.entries)) {
+  const restored=new Map(saved.entries.map(item=>[item.uid,item.settings]));
+  for (const [key,entry] of Object.entries(data.entries)) {
+    const uid=entry.uid ?? key, settings=restored.get(String(uid));
+    if (!settings) continue;
     for (const [field,path] of Object.entries(env.world.originalWIDataKeyMap || {})) {
-      if (!['content','comment','enabled'].includes(field) && entry[field]!==undefined) env.world.setWIOriginalDataValue(data,entry.uid,path,entry[field]);
+      if (!['content','comment','enabled'].includes(field) && Object.hasOwn(settings,field)) env.world.setWIOriginalDataValue(data,uid,path,entry[field]);
     }
-    env.world.setWIOriginalDataValue(data,entry.uid,'enabled',!entry.disable);
-    env.world.setWIOriginalDataValue(data,entry.uid,'position',entry.position===0?'before_char':'after_char');
+    if (Object.hasOwn(settings,'disable')) env.world.setWIOriginalDataValue(data,uid,'enabled',!entry.disable);
+    if (Object.hasOwn(settings,'position')) env.world.setWIOriginalDataValue(data,uid,'position',entry.position===0?'before_char':'after_char');
   }
 }
 async function writeSnapshotCharacterRegex(env, character, scripts) {
-  await writeSnapshotResource(env,'/api/characters/merge-attributes',{avatar:character.avatar,data:{extensions:{regex_scripts:scripts}}});
+  await writeSnapshotResource(env,'/api/characters/merge-attributes',{avatar:character.avatar,data:{extensions:{regex_scripts:scripts}}},'角色正则');
   const persisted=await readSnapshotPersistence(env,'/api/characters/get',{avatar_url:character.avatar});
   if (JSON.stringify(persisted?.data?.extensions?.regex_scripts || [])!==JSON.stringify(scripts)) throw new Error('角色正则保存核验失败');
   character.data ??= {};character.data.extensions ??= {};
@@ -1122,7 +1131,7 @@ async function prepareSnapshotResources(env, snapshot, context, allowMissingWorl
       await new Promise(resolve=>setTimeout(resolve,100));
     } while (true);
     if (snapshot.importedShare===true) assertNoShareConflicts(shareBookChecks(saved,shareBookIndex(current)));
-    const plan=restoreWorldEntries(saved,current);syncSnapshotOriginalBook(env,plan.data);
+    const plan=restoreWorldEntries(saved,current);syncSnapshotOriginalBook(env,plan.data,saved);
     if (plan.missing.length) warnings.push(saved.name+' 已跳过缺失条目：'+plan.missing.join('、'));
     books.push({name:saved.name,before:clone(current),after:plan.data});
   }
@@ -1325,8 +1334,7 @@ function setSnapshotWorlds(env, names) {
 }
 
 // 同步当前预设的所有活动副本和已存在的待保存副本，不创建或清除其他预设的待保存任务。
-function patchSnapshotSwitches(env, plan, orderCharacterId) {
-  const undo = [];
+function patchSnapshotSwitches(env, plan, orderCharacterId, undo) {
   const changed = new WeakSet();
   const write = (object, enabled) => {
     if (!object || changed.has(object) || object.enabled === enabled) return;
@@ -1370,7 +1378,6 @@ function patchSnapshotSwitches(env, plan, orderCharacterId) {
     }
   };
   patchItems(vue?.state?.items);
-  return () => {for (const restore of undo.reverse()) restore();};
 }
 
 async function refreshSnapshotPrompts(env) {
@@ -1422,10 +1429,10 @@ async function applySettingsSnapshot(env, snapshot, payload, automatic = false) 
   assertSnapshotIdle(env);
   const worldsBefore = selectedSnapshotWorlds(env);
   assertSnapshotScope(env, context.scope, targetName);
-  const undo = included.preset ? patchSnapshotSwitches(env, plan, orderCharacterId) : () => {};
-  const journal=[];
+  const switchUndos=[], journal=[];
   let resourceWarnings=[],worldsApplied=false;
   try {
+    if (included.preset) patchSnapshotSwitches(env,plan,orderCharacterId,switchUndos);
     if(included.presetRegex)resourceWarnings.push(...applySnapshotPresetRegex(env,snapshot.presetRegex,target,journal));
     resourceWarnings.push(...await applySnapshotResources(env,prepared,target,journal));
     assertSnapshotScope(env,context.scope,targetName);
@@ -1435,17 +1442,33 @@ async function applySettingsSnapshot(env, snapshot, payload, automatic = false) 
     assertSnapshotScope(env, context.scope, targetName);
     if (included.preset) await refreshSnapshotPrompts(env);
     assertSnapshotScope(env, context.scope, targetName);
-  } catch (error) {
-    for (const rollback of journal.reverse()) {try {await rollback();} catch (rollbackError) {error.message+='；部分设置恢复失败：'+rollbackError.message;}}
-    if (journal.length && error.name==='SnapshotContextChanged') error.name='SnapshotPartialApply';
-    undo();
+  } catch (cause) {
+    // DOMException 的 message 和 name 可以是只读属性。收集恢复结果，保留最初抛出的异常。
+    const reason = value => value?.message || (typeof value === 'string' && value) || value?.name || '未知错误';
+    const recoveryIssues = [];
+    for (const rollback of [...switchUndos,...journal].reverse()) {
+      try {
+        const pending=rollback();
+        if (pending) await pending;
+      }
+      catch (failure) {recoveryIssues.push('部分设置恢复失败：'+reason(failure));}
+    }
     try {
       if(worldsApplied&&sameSnapshotWorlds(selectedSnapshotWorlds(env),plan.worldNames))setSnapshotWorlds(env,worldsBefore);
       const rollbackContext=snapshotContext(env);await waitSnapshotPreset(env,rollbackContext);
       await saveSnapshotSettings(env,true,reasoning);
       if(included.preset&&rollbackContext.scope===context.scope&&rollbackContext.presetName===targetName)await refreshSnapshotPrompts(env);
-    } catch {error.message += '；恢复未完成，请检查当前开关';}
-    error.message+='；当前预设为「'+snapshotContext(env).presetName+'」，未确认快照全部应用';
+    } catch (failure) {
+      recoveryIssues.push('恢复未完成，请检查当前开关：'+reason(failure));
+    }
+    let presetStatus='当前预设无法确认';
+    try {
+      const name=snapshotLocation(env).presetName;
+      if (name) presetStatus='当前预设为「'+name+'」';
+    } catch { /* 获取预设名失败时仍要报告应用失败的原因。 */ }
+    const error=new Error([reason(cause),...recoveryIssues,presetStatus+'，未确认快照全部应用'].join('；'),{cause});
+    error.name=cause?.name || 'Error';
+    if (error.name==='SnapshotContextChanged' && (journal.length || recoveryIssues.length)) error.name='SnapshotPartialApply';
     throw error;
   }
   const warnings = resourceWarnings;
