@@ -1196,7 +1196,7 @@ let outerScrollTouch=null;
 function isOuterScrollSurface(target){
   if(!target||typeof target.closest!=='function')return false;
   // 快照页的正文、条目列表和整页由浏览器接续滚动，外层手势不能提前取消 touchmove。
-  if(target.closest('.pcm-snapshot-manager'))return false;
+  if(target.closest('.pcm-snapshot-manager,.pcm-persona-material-dialog'))return false;
   if(target.closest('.pcm-migration-modal,.pcm-replace-panel,.pcm-ai-stitch,[data-temp-library],.pcm-list,.pcm-picker,.pcm-pane-resizer,.pcm-wb-list,.pcm-wb-modal,.pcm-wb-select-menu'))return false;
   if(target.closest('button,input,select,textarea,label,a'))return false;
   return Boolean(target.closest('.pcm-dialog,.pcm-app,.pcm-header,.pcm-lists,.pcm-pane,.pcm-pane-head,.pcm-tools,.pcm-summary'));

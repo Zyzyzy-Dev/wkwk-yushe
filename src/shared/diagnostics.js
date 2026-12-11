@@ -2,6 +2,8 @@
 const OPERATIONS = Object.freeze({
   'export-preset':'导出预设', 'list-presets':'读取预设列表', 'read-preset':'读取预设', 'save-preset':'保存预设',
   'persona-list':'读取用户人设', 'persona-save':'保存用户人设', 'persona-generate':'生成人设候选稿',
+  'persona-character-list':'读取角色卡列表', 'persona-character-material':'读取人设生成材料',
+  'persona-api-profiles':'读取人设工作台 API 方案',
   'list-worldbooks':'读取世界书列表', 'read-worldbook':'读取世界书',
   'workbench-read-worldbook':'工作台读取世界书', 'workbench-save-worldbook':'工作台保存世界书',
   'ai-stitch-connections':'读取缝合连接列表', 'ai-stitch-connection':'读取缝合连接', 'ai-stitch-models':'拉取缝合模型',

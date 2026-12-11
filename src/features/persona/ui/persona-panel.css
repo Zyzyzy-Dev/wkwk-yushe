@@ -1,6 +1,7 @@
 /* 用户人设工坊：双栏正文、锁定与 AI 候选；窄屏顺序排布，主题颜色跟随盒子。 */
 .pcm-persona-workbench{display:flex;flex-direction:column;min-width:0;height:100%;max-height:100%;overflow:hidden;color:var(--SmartThemeBodyColor,#eee);--persona-edge:var(--pcm-card-edge,var(--SmartThemeBorderColor,#666));--persona-surface:var(--pcm-card-bg,var(--SmartThemeBlurTintColor,#292929));--persona-muted:var(--pcm-muted,currentColor)}
 .pcm-persona-workbench [hidden]{display:none!important}
+.pcm-persona-section-nav{display:none}
 .pcm-persona-workbench *{box-sizing:border-box}
 .pcm-persona-header{display:flex;align-items:center;gap:10px;flex-shrink:0;padding:12px 16px;border-bottom:1px solid var(--persona-edge);background:var(--persona-surface)}
 .pcm-persona-header h2{font-size:19px;margin:0;flex:1;min-width:0}
@@ -17,18 +18,12 @@
 .pcm-persona-workbench select{cursor:pointer}
 .pcm-persona-workbench :is(input,select){min-height:36px}
 .pcm-persona-workbench textarea{resize:vertical;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
-.pcm-persona-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.pcm-persona-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:stretch}
 .pcm-persona-column{border:1px solid var(--persona-edge);border-radius:12px;background:var(--persona-surface);padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
 .pcm-persona-workbench h3{font-size:15px;margin:0}
 .pcm-persona-column-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.pcm-persona-diff-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;cursor:pointer}
-.pcm-persona-workbench .pcm-persona-diff-toggle>input{width:15px;height:15px;min-height:0;margin:0;padding:0;accent-color:var(--pcm-selection-edge,#78945c);cursor:pointer}
 .pcm-persona-compare-options{display:flex;flex-direction:column;gap:7px}
 .pcm-persona-compare-options>select{width:100%;font-size:12px}
-.pcm-persona-identity{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
-.pcm-persona-identity strong{font-size:14px}
-.pcm-persona-identity small{font-size:11px;color:var(--persona-muted);overflow-wrap:anywhere}
-.pcm-persona-avatar{width:36px;height:36px;object-fit:cover;border-radius:8px;flex:0 0 36px}
 .pcm-persona-editor{width:100%;min-height:280px;max-height:65vh;font-size:14px!important;text-align:left}
 .pcm-persona-editwrap{position:relative;min-width:0}
 .pcm-persona-editwrap>.pcm-persona-editor{display:block;position:relative;margin:0}
@@ -45,7 +40,6 @@
 .pcm-persona-backdrop .del .d{background:rgba(220,53,69,.40);border-radius:2px}
 .pcm-persona-count{margin-left:auto;white-space:nowrap;color:var(--persona-muted)}
 .pcm-persona-hint{font-size:12px;line-height:1.55;color:var(--persona-muted);overflow-wrap:anywhere;margin:0;display:block}
-.pcm-persona-reference-name{min-height:18px;color:var(--persona-muted);overflow-wrap:anywhere}
 .pcm-persona-locks{display:flex;flex-direction:column;gap:5px}
 .pcm-persona-lock{display:flex;align-items:center;gap:8px;border:1px solid var(--persona-edge);border-radius:8px;padding:4px 6px;background:color-mix(in srgb,var(--persona-surface) 90%,#a5ba83)}
 .pcm-persona-lock-excerpt{flex:1;min-width:0;border:0;background:none;color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;cursor:pointer;font-size:12px;padding:5px}
@@ -75,3 +69,48 @@
 .pcm-persona-workbench :disabled{opacity:.5;cursor:default}
 @media(max-width:700px){.pcm-persona-columns{grid-template-columns:minmax(0,1fr)}.pcm-persona-body{padding:10px;gap:10px}.pcm-persona-header{padding:10px;gap:7px}.pcm-persona-header h2{font-size:17px}.pcm-persona-status{padding:7px 10px}.pcm-persona-column{padding:10px}.pcm-persona-editor{min-height:230px}.pcm-persona-footer{padding:8px 10px;gap:6px}.pcm-persona-footer>.pcm-persona-hint{flex-basis:100%}.pcm-persona-footer>.menu_button{flex:1}.pcm-persona-api>.pcm-persona-field{flex-basis:100%}.pcm-persona-sourcebar>.pcm-persona-field{flex-basis:100%}.pcm-persona-workbench .menu_button{min-height:36px}.pcm-persona-count{flex-basis:100%;margin-left:0}.pcm-persona-lock .menu_button{min-height:30px}}
 @media(max-width:360px){.pcm-persona-header h2{font-size:16px}.pcm-persona-header{gap:5px}.pcm-persona-actions .menu_button{padding-inline:7px}.pcm-persona-footer .menu_button{font-size:13px}.pcm-persona-body{padding:7px}.pcm-persona-column{padding:8px}}
+
+/* 工作区用同色面板区分层次，沿用酒馆的浅色、深色和自定义主题。 */
+.pcm-persona-workbench{
+  --persona-sheet:var(--pcm-input-bg,var(--persona-surface));
+  --persona-panel:color-mix(in srgb,var(--persona-sheet) 93%,currentColor);
+  --persona-line:color-mix(in srgb,var(--persona-sheet) 81%,currentColor);
+  background:var(--persona-sheet);
+}
+.pcm-persona-body{padding:12px;gap:16px;scroll-padding:10px}
+.pcm-persona-header,.pcm-persona-footer{background:var(--persona-sheet);border-color:var(--persona-line)}
+.pcm-persona-status{color:var(--persona-muted);min-height:0;padding:4px 16px;border:0}
+.pcm-persona-status:empty{display:none}
+.pcm-persona-column,.pcm-persona-ai{background:var(--persona-panel);border:1px solid var(--persona-line);border-radius:12px}
+.pcm-persona-workbench .pcm-persona-editor{background:var(--persona-sheet);min-height:clamp(180px,25vh,320px)}
+.pcm-persona-body>section,.pcm-persona-body>.pcm-persona-columns,.pcm-persona-body>.pcm-persona-ai{flex-shrink:0}
+.pcm-persona-column>h3,.pcm-persona-column-head{display:flex;align-items:center;min-height:36px}
+.pcm-persona-sourcebar>.pcm-persona-field{flex-direction:row;align-items:center;gap:8px}
+.pcm-persona-sourcebar>.pcm-persona-field>span{flex:none}
+.pcm-persona-sourcebar select{flex:1;width:0}
+.pcm-persona-column>.pcm-persona-actions{justify-content:flex-end}
+.pcm-persona-column .pcm-persona-count{margin:0 auto 0 0;flex-basis:auto}
+.pcm-persona-workbench .pcm-persona-lock-details>summary{font-size:12px;font-weight:400}
+.pcm-persona-footer>.pcm-persona-status{margin:0 auto 0 0;padding:0;flex:1 1 150px}
+.pcm-persona-column .pcm-persona-sourcebar>.pcm-persona-field{max-width:19rem}
+.pcm-persona-prompt-templates{margin-inline-end:auto}
+.pcm-persona-prompt-templates[open]{flex-basis:100%}
+.pcm-persona-workbench .pcm-persona-prompt-templates>summary{font-size:12px;font-weight:400}
+.pcm-persona-column .pcm-persona-sourcebar .menu_button,.pcm-persona-column-head .menu_button,.pcm-persona-column .pcm-persona-actions .menu_button{border-radius:2rem}
+.pcm-persona-header .menu_button{width:38px;height:38px;display:inline-grid;place-items:center;flex:none;padding:0!important;border-radius:50%!important}
+.pcm-dialog.pcm-theme-day .pcm-persona-header .menu_button{background:#604938!important;color:#fffaf4!important}
+@media(max-width:700px){
+  .pcm-persona-body{padding:8px;gap:10px}
+  .pcm-persona-section-nav{display:flex;align-items:center;gap:6px;padding:4px 8px;border-bottom:1px solid var(--persona-line);flex:none}
+  .pcm-persona-section-nav>.menu_button{flex:1;min-width:0;font-size:13px}
+  .pcm-persona-workbench .pcm-persona-editor{min-height:clamp(155px,29dvh,260px)}
+  .pcm-persona-workbench textarea{font-size:16px!important}
+  .pcm-persona-sourcebar{gap:6px}
+  .pcm-persona-column .pcm-persona-sourcebar>.pcm-persona-field{max-width:none}
+  .pcm-persona-footer>.pcm-persona-status{flex-basis:100%}
+  .pcm-persona-reference .pcm-persona-sourcebar>.pcm-persona-field{flex:1 1 150px}
+  .pcm-persona-footer{padding-bottom:max(8px,env(safe-area-inset-bottom,0px))}
+}
+@media(max-width:700px) and (max-height:490px){
+  .pcm-persona-section-nav,.pcm-persona-footer>.pcm-persona-hint{display:none}
+}

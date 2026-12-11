@@ -1,10 +1,29 @@
-// 用户人设工作台原生桥：按头像 ID 读写正文，保存前检查冲突，落盘后只读核验，不切换人设或复制绑定。
+// 用户人设工作台原生桥：读写人设正文，另按角色头像 ID 只读获取 AI 材料。
 import {createIdentifier} from '../features/preset/core.js';
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const fingerprint = value => JSON.stringify(value, (_key, item) => object(item)
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 const MAX_DESCRIPTION = 1000000;
+const CHARACTER_FIELDS = [
+  ['description','角色描述'], ['personality','角色性格'], ['scenario','情景'], ['mes_example','对话示例'],
+  ['creator_notes','作者备注'], ['system_prompt','角色系统提示'], ['post_history_instructions','历史后提示'],
+];
+
+function readMaterialEntries(entries, embedded) {
+  const seen = new Set();
+  return Object.entries(entries).flatMap(([key,entry]) => {
+    if (!object(entry) || typeof entry.content !== 'string' || !entry.content.trim()) return [];
+    const identifier = embedded ? entry.id : entry.uid;
+    const hasId = typeof identifier === 'string' && identifier !== '' || Number.isSafeInteger(identifier);
+    const preferredId = String(hasId ? identifier : key);
+    let id = preferredId;
+    for (let suffix = 2; seen.has(id); suffix++) id = preferredId + '-' + suffix;
+    seen.add(id);
+    const title = [entry.comment,entry.name].find(value => typeof value === 'string' && value.trim());
+    return [{id,name:title || '未命名条目 ' + seen.size,content:entry.content,enabled:embedded ? entry.enabled !== false : entry.disable !== true}];
+  });
+}
 
 function personaMaps(power) {
   if (!object(power) || !object(power.personas) || !object(power.persona_descriptions)) {
@@ -132,6 +151,54 @@ export function createPersonaRequestHandler(env, options = {}) {
     return {personas:rows,currentId:typeof env.personas?.user_avatar === 'string' ? env.personas.user_avatar : null};
   }
 
+  function characterRows() {
+    const rows = env.script?.characters ?? globalThis.SillyTavern?.getContext?.()?.characters;
+    if (!Array.isArray(rows)) throw new Error('当前酒馆未提供角色列表');
+    return rows.filter(row => typeof row?.avatar === 'string' && row.avatar && row.avatar !== 'none');
+  }
+
+  function characterSummary(row) {
+    const result = {id:row.avatar,name:row.name || row.data?.name || '未命名角色'};
+    if (typeof env.script?.getThumbnailUrl === 'function') result.avatarUrl = env.script.getThumbnailUrl('avatar',row.avatar);
+    return result;
+  }
+
+  async function characterMaterial(id) {
+    const selected = characterRows().find(row => row.avatar === id);
+    if (!selected) throw new Error('未找到选中的角色，请刷新列表后重试');
+    const row = selected.shallow ? await request('/api/characters/get',{avatar_url:id},'角色卡读取') : selected;
+    if (!object(row) || row.avatar !== id || row.shallow) throw new Error('酒馆未返回所选角色的完整资料，请重试');
+    const fields = CHARACTER_FIELDS.flatMap(([field,label]) => {
+      const value = row.data?.[field] ?? row[field];
+      const content = Array.isArray(value) ? value.filter(item => typeof item === 'string' && item.trim()).join('\n\n') : value;
+      return typeof content === 'string' && content.trim() ? [{id:field,label,content}] : [];
+    });
+    const main = row.data?.extensions?.world;
+    const fileName = id.replace(/\.[^.]+$/, '');
+    const world = await env.getWorld?.();
+    const charLore = (world?.world_info ?? world?.getWorldInfoSettings?.()?.world_info)?.charLore;
+    const extra = Array.isArray(charLore) ? charLore.find(item => item?.name === fileName)?.extraBooks : null;
+    const names = [...new Set([main,...(Array.isArray(extra) ? extra : [])].filter(name => typeof name === 'string' && name.trim()))];
+    const warnings = [];
+    if (!world && env.getWorld) warnings.push('当前酒馆无法读取角色的附加世界书');
+    const books = [];
+    const results = await Promise.allSettled(names.map(name => request('/api/worldinfo/get',{name},'世界书读取')));
+    for (const [index,result] of results.entries()) {
+      const name = names[index];
+      if (result.status === 'fulfilled' && object(result.value?.entries)) {
+        books.push({name,entries:readMaterialEntries(result.value.entries,false)});
+      } else {
+        warnings.push('未能读取世界书「' + name + '」' + (result.status === 'rejected' ? '：' + result.reason.message : ''));
+      }
+    }
+    const embedded = row.data?.character_book;
+    const embeddedName = (typeof embedded?.name === 'string' && embedded.name.trim() && embedded.name) || '角色卡内嵌世界书';
+    if (!main && Array.isArray(embedded?.entries) && !names.includes(embeddedName)) {
+      books.unshift({name:embeddedName,entries:readMaterialEntries(embedded.entries,true)});
+    }
+    return {character:{...characterSummary(row),fields,books},warnings};
+  }
+
   async function verify(record) {
     if (!record.saveSettled) throw new Error('原生人设保存请求仍在等待响应，草稿已保留，请稍后重新核验，勿重复保存');
     const deadline = now() + verifyBudgetMs;
@@ -257,6 +324,8 @@ export function createPersonaRequestHandler(env, options = {}) {
   }
 
   return function handle(method,payload = {}) {
+    if (method === 'persona-character-list') return Promise.resolve().then(() => ({characters:characterRows().map(characterSummary)}));
+    if (method === 'persona-character-material') return characterMaterial(payload?.id);
     const run = () => method === 'persona-list' ? list() : method === 'persona-save' ? save(payload)
       : Promise.reject(new Error('未知的人设工作台请求'));
     const result = serial.then(run); serial = result.catch(() => {});
@@ -267,7 +336,8 @@ export function createPersonaRequestHandler(env, options = {}) {
 let nativeHandler;
 export async function handlePersonaRequest(method,payload) {
   if (!nativeHandler) nativeHandler = Promise.all([import('/script.js'),import('/scripts/power-user.js'),import('/scripts/personas.js')])
-    .then(([script,power,personas]) => createPersonaRequestHandler({script,power_user:power.power_user,personas}))
+    .then(([script,power,personas]) => createPersonaRequestHandler({script,power_user:power.power_user,personas,
+      getWorld:() => import('/scripts/world-info.js').catch(() => null)}))
     .catch(error => {nativeHandler = null; throw new Error('当前酒馆无法加载原生人设接口：' + error.message);});
   return (await nativeHandler)(method,payload);
 }

@@ -42,6 +42,26 @@ test('写法参考与设定参考明确分开，发送内容不读取聊天',()=
  const raw=input({references:[{id:'a',name:'写法参考',description:'某示例人物经历',kind:'style'},{id:'b',name:'设定参考',description:'本次允许采用的设定',kind:'facts'}]}),messages=personaDraftMessages(raw),context=JSON.parse(messages[1].content);
  assert.equal(messages.length,2);assert.equal(messages[0].role,'system');assert.match(messages[0].content,/kind=style只学习/);assert.match(messages[0].content,/kind=facts才可/);assert.deepEqual(context.references,raw.references);assert.equal('chat' in context,false);
 });
+test('勾选角色材料可独立生成，材料变动使旧候选失效，API 消息只包含所选正文',()=>{
+ const character={id:'internal.png',name:'对戏角色',avatarUrl:'/localhost',private:'内部标记',
+   fields:[{id:'description',label:'描述',content:'对戏角色描述'}],
+   books:[{name:'世界书',entries:[{id:'1',name:'地理',content:'本次场景'}]}]};
+ const raw=input({description:'',instruction:'',character}),messages=personaDraftMessages(raw),context=JSON.parse(messages[1].content);
+ assert.match(messages[0].content,/不要把对戏角色写成用户本人/);
+ assert.deepEqual(context.character,{name:character.name,fields:character.fields,books:character.books});
+ const candidate=assemblePersonaCandidate(raw,plan(raw,['新的人设']));
+ assert.equal(personaCandidateIsCurrent(raw,candidate),true);
+ assert.equal(personaCandidateIsCurrent({...raw,character:{...character,books:[]}},candidate),false);
+ assert.throws(()=>personaDraftContext({...raw,character:{...character,fields:[],books:[]}}),/添加参考材料/);
+});
+test('旧请求里的开场白从角色材料移除，不算作生成依据',()=>{
+ const character={id:'legacy.png',name:'旧角色',fields:[
+  {id:'first_mes',label:'开场白',content:'旧首条消息'},
+  {id:'alternate_greetings',label:'备选开场白',content:'旧备选消息'}
+ ],books:[]};
+ assert.equal('character' in personaDraftContext(input({character})),false);
+ assert.throws(()=>personaDraftContext(input({description:'',instruction:'',character})),/添加参考材料/);
+});
 test('模型不能遗漏、增加、重排分段或回传额外补丁',()=>{
  const raw=input({description:'前锁后',locks:[{start:1,end:2}]}),good=plan(raw,['新前','新后']);
  for(const bad of [{...good,parts:good.parts.slice(1)},{...good,parts:[...good.parts,{id:'part-2',text:'x'}]},{...good,parts:[...good.parts].reverse()},{...good,parts:good.parts.map(part=>({...part,start:0}))},{...good,patch:[]},{...good,revision:1}])assert.throws(()=>assemblePersonaCandidate(raw,bad));

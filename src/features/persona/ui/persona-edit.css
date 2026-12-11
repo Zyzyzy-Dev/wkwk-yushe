@@ -1,0 +1,16 @@
+/* 人设编辑双栏的导航、正文差异和选区锁定。 */
+.pcm-persona-header h2{flex:0 1 auto}
+.pcm-persona-workbench .pcm-persona-round{display:inline-grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border-radius:50%;font-size:21px}
+.pcm-persona-header .pcm-persona-undo{margin-inline-end:auto!important}
+.pcm-persona-header .pcm-persona-close{margin-inline-start:auto!important}
+.pcm-persona-header [data-theme-toggle] + .pcm-persona-close{margin-inline-start:0!important}
+.pcm-persona-column .pcm-persona-sourcebar>.pcm-persona-field{min-width:min(10rem,100%)}
+.pcm-persona-workbench .menu_button.pcm-persona-diff-button[aria-pressed=true]{border-color:var(--pcm-selection-edge,#78945c)!important;background:color-mix(in srgb,var(--pcm-selection-edge,#78945c) 32%,var(--persona-surface))!important}
+.pcm-persona-workbench .pcm-persona-editwrap>.pcm-persona-lock-mirror{display:none;z-index:2}
+.pcm-persona-workbench .pcm-persona-editwrap>.pcm-persona-lock-mirror:not(:empty){display:block}
+.pcm-persona-backdrop .pcm-persona-locked-text{background:#d8a8385c;box-shadow:inset 0 -1px #b2842c;box-decoration-break:clone}
+.pcm-persona-backdrop .pcm-persona-selected-text{background:none}
+.pcm-persona-workbench .pcm-persona-lock-float{position:absolute;z-index:4;max-width:100%;border-color:var(--persona-edge);background:var(--pcm-input-bg,var(--persona-surface));box-shadow:0 2px 8px #0004}
+.pcm-persona-workbench .pcm-persona-lock-float:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.pcm-persona-lock-pins{position:absolute;inset:0;pointer-events:none;z-index:3}
+.pcm-persona-workbench .pcm-persona-lock-pin{position:absolute;display:grid;place-items:center;pointer-events:auto;width:22px;min-height:22px;height:22px;padding:0;border-radius:5px;font-size:12px;background:var(--pcm-input-bg,var(--persona-surface))}

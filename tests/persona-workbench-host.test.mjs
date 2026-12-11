@@ -6,6 +6,58 @@ import {createPersonaRequestHandler} from '../src/host/persona-workbench.js';
 const copy = value => structuredClone(value);
 const json = (value,status = 200) => new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
 
+test('角色材料按头像选中，只读浅载入角色及主书和附加书',async () => {
+  const characters = [{avatar:'other.png',name:'同名',description:'另外一个角色'},
+    {avatar:'picked.v2.png',name:'同名',shallow:true}];
+  const getWorld = async () => ({world_info:{charLore:[
+    {name:'picked.v2',extraBooks:['主书','附书','缺失的书']},
+    {name:'other',extraBooks:['无关的书']},
+  ]}});
+  const calls = [];
+  const handler = createPersonaRequestHandler({script:{characters,getRequestHeaders:() => ({})},getWorld},{
+    fetch:async (url,options) => {
+      const body = JSON.parse(options.body);
+      calls.push([url,body]);
+      if (url === '/api/characters/get') return json({avatar:'picked.v2.png',name:'同名',first_mes:'旧版开场白',data:{
+        description:'选中角色描述',first_mes:'新版开场白',alternate_greetings:['甲','乙'],
+        personality:'选中角色性格',mes_example:'对话示例正文',extensions:{world:'主书',private:'内部值'},
+      }});
+      assert.equal(url,'/api/worldinfo/get');
+      return body.name === '缺失的书' ? json({},404) : json({entries:{
+        0:{uid:0,comment:'同名条目',content:body.name + '正文',disable:body.name === '附书'},
+      }});
+    },
+  });
+  assert.deepEqual((await handler('persona-character-list')).characters.map(row => row.id),['other.png','picked.v2.png']);
+  assert.deepEqual(calls,[]);
+  const {character,warnings} = await handler('persona-character-material',{id:'picked.v2.png'});
+  assert.deepEqual(calls,[
+    ['/api/characters/get',{avatar_url:'picked.v2.png'}],
+    ...['主书','附书','缺失的书'].map(name => ['/api/worldinfo/get',{name}]),
+  ]);
+  assert.deepEqual(character.fields,[
+    {id:'description',label:'角色描述',content:'选中角色描述'},
+    {id:'personality',label:'角色性格',content:'选中角色性格'},
+    {id:'mes_example',label:'对话示例',content:'对话示例正文'},
+  ]);
+  assert.deepEqual(character.books.map(book => [book.name,book.entries[0].id,book.entries[0].enabled]),[['主书','0',true],['附书','0',false]]);
+  assert.match(warnings[0],/缺失的书.*HTTP 404/);
+  await assert.rejects(handler('persona-character-material',{id:'unknown.png'}),/未找到/);
+  assert.equal(characters[1].shallow,true);
+});
+
+test('只有内嵌书时能读取原条目及启用状态',async () => {
+  const handler = createPersonaRequestHandler({script:{characters:[{avatar:'card.png',name:'角色',
+    description:'旧版角色描述',first_mes:'旧版开场白',alternate_greetings:['旧版备选开场白'],data:{character_book:{
+    name:'内嵌',entries:[{id:0,name:'启用',enabled:true,content:'正文'},{id:1,name:'停用',enabled:false,content:'其他正文'}],
+  }}}]}},{fetch:() => assert.fail('内嵌书应直接读取')});
+  const {character} = await handler('persona-character-material',{id:'card.png'});
+  assert.deepEqual(character.fields,[{id:'description',label:'角色描述',content:'旧版角色描述'}]);
+  assert.deepEqual(character.books,[{name:'内嵌',entries:[
+    {id:'0',name:'启用',enabled:true,content:'正文'},{id:'1',name:'停用',enabled:false,content:'其他正文'},
+  ]}]);
+});
+
 function fixture(options = {}) {
   const power = {personas:{'a.png':'同名','b.png':'同名'},persona_descriptions:{
     'a.png':{description:'甲原文',title:'甲标题',position:4,depth:17,role:2,lorebook:'甲世界书',connections:[{type:'character',id:'角色.png'}],favorite:true,custom:{kept:true}},

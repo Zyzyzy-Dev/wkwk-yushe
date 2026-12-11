@@ -181,8 +181,9 @@ async function handleRequest(method, payload) {
     });
   }
   if (method === 'persona-list') return handlePersonaRequest(method, payload);
+  if (method === 'persona-character-list' || method === 'persona-character-material') return handlePersonaRequest(method, payload);
   if (method === 'persona-save') return snapshotSerial(() => handlePersonaRequest(method, payload), false);
-  if (method === 'persona-generate' || method === 'persona-cancel') return handleAiStitch(method, payload);
+  if (method === 'persona-api-profiles' || method === 'persona-generate' || method === 'persona-cancel') return handleAiStitch(method, payload);
   if (method.startsWith('ai-stitch-')) return method === 'ai-stitch-create' || method === 'ai-stitch-verify' ? snapshotSerial(() => handleAiStitch(method,payload)) : handleAiStitch(method,payload);
   if (method === 'api-manager-apply' && payload?.mode === 'both') return snapshotSerial(async () => {
     const {extension_settings} = await import('/scripts/extensions.js');
