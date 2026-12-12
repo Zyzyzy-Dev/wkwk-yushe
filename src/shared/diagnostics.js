@@ -21,7 +21,18 @@ const OPERATIONS = Object.freeze({
   'api-manager-apply':'切换 API 方案', 'api-manager-preferences':'更新快捷入口', 'other':'其他操作',
 });
 const OUTCOMES = Object.freeze({pending:'等待中',success:'成功',failed:'失败',timeout:'超时',cancelled:'已取消'});
-const ERRORS = Object.freeze({Error:'请求失败',TypeError:'接口或网络异常',SyntaxError:'数据格式异常',RangeError:'数据范围异常',AbortError:'已取消',NotAllowedError:'权限受限',QuotaExceededError:'本地空间不足',DataCloneError:'数据无法传递'});
+const ERRORS = Object.freeze({
+  Error:'请求失败',TypeError:'接口或网络异常',SyntaxError:'数据格式异常',RangeError:'数据范围异常',
+  AbortError:'已取消',NotAllowedError:'权限受限',QuotaExceededError:'本地空间不足',DataCloneError:'数据无法传递',
+  AiAuth:'接口认证失败',AiAccess:'接口权限不足',AiQuota:'额度不足',AiRate:'请求受限',
+  AiContext:'上下文过长',AiRequest:'请求参数或模型异常',AiNotFound:'接口或模型不存在',
+  AiConnection:'生成服务不可用',AiProvider:'生成接口报错',AiLength:'达到长度限制',
+  AiFilter:'内容被过滤',AiRefusal:'模型拒绝生成',AiEmpty:'无可用正文',AiFormat:'返回格式不兼容',
+});
+function validUsage(operation, tokens) {
+  return (operation === 'ai-stitch-generate' || operation === 'persona-generate')
+    && Number.isSafeInteger(tokens) && tokens >= 0 && tokens <= 100000000;
+}
 const own = (object, key) => typeof key === 'string' && Object.hasOwn(object, key);
 const operationName = value => own(OPERATIONS, value) ? value : 'other';
 const outcomeName = value => own(OUTCOMES, value) ? value : 'failed';
@@ -38,14 +49,17 @@ export function createDiagnosticLog({now = Date.now, limit = 20} = {}) {
       records.push(row);
       if (records.length > count) records.splice(0, records.length - count);
       let completed = false;
-      return (outcome, error) => {
+      return (outcome, error, completionTokens) => {
         if (completed) return;
         completed = true;
         row.durationMs = duration(now() - row.at);
         row.outcome = outcomeName(outcome);
         if (row.outcome === 'failed' && error === 'AbortError') row.outcome = 'cancelled';
         if (row.outcome === 'failed' && error === 'TimeoutError') row.outcome = 'timeout';
-        if (row.outcome === 'failed') row.error = errorName(error);
+        if (row.outcome === 'failed') {
+          row.error = errorName(error);
+          if (validUsage(row.operation, completionTokens)) row.completionTokens = completionTokens;
+        }
       };
     },
     snapshot: () => records.map(row => ({...row, durationMs:row.outcome === 'pending' ? duration(now() - row.at) : row.durationMs})),
@@ -81,7 +95,8 @@ export function formatDiagnosticReport({version, host, userAgent, records, now =
   for (const record of recent) {
     const op = operationName(record?.operation), outcome = outcomeName(record?.outcome);
     const issue = outcome === 'failed' ? `（${ERRORS[errorName(record?.error)]}）` : '';
-    lines.push(`${dateValue(record?.at)} | ${OPERATIONS[op]} | ${OUTCOMES[outcome]}${issue} | ${duration(record?.durationMs)} ms`);
+    const usage = outcome === 'failed' && validUsage(op, record?.completionTokens) ? ` | 输出 ${record.completionTokens} tokens` : '';
+    lines.push(`${dateValue(record?.at)} | ${OPERATIONS[op]} | ${OUTCOMES[outcome]}${issue} | ${duration(record?.durationMs)} ms${usage}`);
   }
   if (!recent.length) lines.push('暂无操作记录');
   lines.push('', '不含密钥、网址、角色名、预设名、正文或原始错误文本；仅复制到剪贴板，不自动上传。');

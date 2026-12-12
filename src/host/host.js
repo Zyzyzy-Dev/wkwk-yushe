@@ -1838,6 +1838,7 @@ function serializeError(error) {
     name: error?.name || 'Error',
     message: error?.message || String(error),
     stack: error?.stack || '',
+    ...(Number.isSafeInteger(error?.completionTokens) ? {completionTokens:error.completionTokens} : {}),
   };
 }
 

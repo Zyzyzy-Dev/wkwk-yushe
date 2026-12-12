@@ -41,7 +41,7 @@ function onPortMessage(message) {
     const error = new Error(message.error?.message || '宿主请求失败');
     error.name = message.error?.name || 'Error';
     if (message.error?.stack) error.stack = message.error.stack;
-    entry.finish('failed', error.name);
+    entry.finish('failed', error.name, message.error?.completionTokens);
     entry.reject(error);
   }
 }
@@ -57,7 +57,7 @@ window.addEventListener('message', event => {
 });
 
 async function request(method, payload) {
-  // Record only an allowlisted operation label, duration and outcome. Payloads and error text never enter the log.
+  // Only fixed labels, timing and numeric generation usage enter the log.
   const finish = method === 'diagnostics-context' ? () => {} : diagnosticLog.begin(method);
   await connection;
   const id = ++requestId;

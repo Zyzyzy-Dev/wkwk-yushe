@@ -43,6 +43,19 @@ test('raw method, error names, UA and extra fields never escape into reports', (
   assert.match(report, /已取消/);
 });
 
+test('生成失败只记录固定原因和有效输出用量，不带入接口原文', () => {
+  const log = createDiagnosticLog();
+  log.begin('persona-generate')('failed','AiLength',8192);
+  log.begin('ai-stitch-generate')('failed','AiQuota','sk-private');
+  log.begin('snapshot-save')('failed','Error',1234);
+  const records = log.snapshot();
+  assert.deepEqual(records.map(row => row.completionTokens), [8192,undefined,undefined]);
+  const report = formatDiagnosticReport({records:[...records,{...records[0],completionTokens:'sk-private'}]});
+  assert.match(report,/达到长度限制.*输出 8192 tokens/);
+  assert.match(report,/生成缝合方案.*额度不足/);
+  assert.doesNotMatch(report,/sk-private|输出 1234/);
+});
+
 test('report rejects attacker-controlled version, host and operation properties', () => {
   const report = formatDiagnosticReport({version: '1.9.9-secret', host: {kind: 'private-host', version: '1.2.3 private'}, userAgent: '', records: [{operation: '__proto__', outcome: 'constructor', error: 'toString', at: Infinity, durationMs: Infinity}], now: NaN});
   assert.ok(!report.includes('private'));

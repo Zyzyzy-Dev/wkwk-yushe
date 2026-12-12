@@ -6,6 +6,7 @@ import {createStitchDeadline,stitchAbortMessage} from '../features/preset/ai-sti
 import {makeStitchInput,stitchContext,STITCH_INSTRUCTIONS,parseStitchResponse,assembleStitch} from '../features/preset/ai-stitch/core.js';
 import {applyStitchOverrides,buildIndependentRequest,createOnlyStore,NO_CUSTOM_SECRET,registerCreatedPreset} from './ai-stitch-transport.js';
 import {makePersonaDraftInput,personaDraftMessages,parsePersonaDraftResponse,assemblePersonaCandidate} from '../features/persona/draft.js';
+import {readGenerationText} from './generation-response.js';
 const tasks=new Map(),profileVersions=new Map(),personaProfileVersions=new Map();let store;
 async function importExtensions(){return import('/scripts/extensions.js');}
 async function env(){const [openai,script,extensions,lib]=await Promise.all([import('/scripts/openai.js'),import('/script.js'),importExtensions(),import('/lib.js')]);return {openai,script,extensions,lib};}
@@ -136,10 +137,12 @@ export async function handleAiStitch(method,payload={}){
    const messages=persona?personaDraftMessages(input):[{role:'system',content:STITCH_INSTRUCTIONS},{role:'user',content:JSON.stringify(stitchContext(input))}];
    const body=requestBody(config,messages,payload.overrides,e.lib);
    const outputTokens=payload.outputTokens??(persona?8192:16384);if(!Number.isInteger(outputTokens)||outputTokens<1024||outputTokens>131072)throw Error('输出上限必须为1024–131072之间的整数tokens');body.max_tokens=outputTokens;
-   const response=await json('/api/backends/chat-completions/generate',body,e.script,controller.signal);
+   const response=await fetch('/api/backends/chat-completions/generate',{
+    method:'POST',headers:e.script.getRequestHeaders(),body:JSON.stringify(body),signal:controller.signal,
+   });
+   const text=await readGenerationText(response,outputTokens);
    if(controller.signal.aborted)throw Error('已取消生成');
-   const choice=response.choices?.[0];if(!choice||choice.finish_reason==='length'||choice.finish_reason==='content_filter')throw Error('模型输出截断或被过滤；请检查输出上限或减少本次材料后重新生成，未保存不完整正文');
-   return persona?assemblePersonaCandidate(input,parsePersonaDraftResponse(choice.message?.content)):parseStitchResponse(choice.message?.content,2);
+   return persona?assemblePersonaCandidate(input,parsePersonaDraftResponse(text)):parseStitchResponse(text,2);
   }catch(error){if(controller.signal.aborted)throw Error(stitchAbortMessage(controller.signal));throw error;}
   finally{deadline.dispose();tasks.delete(payload.id);}
  }

@@ -63,6 +63,80 @@ test('模型截断和协议越权明确失败，原始人设没有被修改',asy
   return response({choices:[{finish_reason:state==='truncated'?'length':'stop',message:{content:JSON.stringify(plan)}}]});
  });
 });
+const stitchInput = () => ({
+ sessionId:'s-session', revision:1, guidance:'放在定义后面',
+ baseline:{prompts:[{identifier:'a',name:'定义',content:'原文',role:'system'}],
+  prompt_order:[{character_id:100001,order:[{identifier:'a',enabled:true}]}]},
+ sources:[{id:'s',name:'材料',content:'补充说明'}],
+});
+for (const [method, makeInput] of [['persona-generate',rawInput],['ai-stitch-generate',stitchInput]]) {
+ test(method + ' 区分酒馆转发的报错、空结果、截断、过滤及拒绝，单次失败不重发',async()=>{
+  const secret = 'sk-private https://private.example/ 私密正文';
+  const cases = [
+   [{error:{message:'Unauthorized'},quota_error:false}, 'AiAuth'],
+   [{error:{code:'invalid_api_key',message:secret}}, 'AiAuth'],
+   [{error:{message:'Too Many Requests'},quota_error:true}, 'AiQuota'],
+   [{error:{message:'Too Many Requests'},quota_error:false}, 'AiRate'],
+   [{error:{type:'invalid_request_error',code:'context_length_exceeded'}}, 'AiContext'],
+   [{error:{message:'Bad Request'}}, 'AiRequest'],
+   [{error:{message:secret}, choices:[{message:{content:'{}'}}]}, 'AiProvider'],
+   [new Response('not json '+secret,{status:503}), 'AiConnection'],
+   [new Response(null,{status:204}), 'AiEmpty'],
+   [new Response('<html>'+secret+'</html>'), 'AiFormat'],
+   [{choices:[]}, 'AiEmpty'],
+   [{choices:[{message:{content:' ',reasoning:secret}}]}, 'AiEmpty'],
+   [{choices:[{finish_reason:'length',message:{content:'{}'}}],usage:{completion_tokens:4096}}, 'AiLength'],
+   [{choices:[{finish_reason:'content_filter'}]}, 'AiFilter'],
+   [{choices:[{message:{refusal:secret}}]}, 'AiRefusal'],
+   [{promptFeedback:{blockReason:'SAFETY'}}, 'AiFilter'],
+   [{candidates:[{finishReason:'MAX_TOKENS',content:{parts:[{text:'{}'}]}}]}, 'AiLength'],
+   [{stop_reason:'max_tokens',content:[{type:'text',text:'{}'}]}, 'AiLength'],
+   [{unexpected:secret}, 'AiFormat'],
+  ];
+  for (const [value,expected] of cases) {
+   await runWithFixture(async({calls})=>{
+    const input = makeInput(), original = structuredClone(input);
+    await assert.rejects(handleAiStitch(method,{id:'retry',input,outputTokens:4096}),error=>{
+     assert.equal(error.name,expected,error.message);
+     assert.doesNotMatch(error.message,/sk-private|private\.example|私密正文/);
+     if (expected !== 'AiLength') assert.doesNotMatch(error.message,/截断/);
+     if (expected !== 'AiFilter') assert.doesNotMatch(error.message,/过滤/);
+     if (value.usage) {
+      assert.equal(error.completionTokens,4096);
+      assert.match(error.message,/输出 4096 tokens/);
+     }
+     return true;
+    });
+    assert.deepEqual(input,original);
+    assert.equal(calls.filter(call=>call.url.endsWith('/generate')).length,1);
+   },async()=>value instanceof Response ? value : response(value));
+  }
+ });
+ test(method + ' 只拼接可见文本，完整代码块仍经过方案校验',async()=>{
+  const input = makeInput();
+  const plan = method === 'persona-generate'
+   ? {schemaVersion:1,sessionId:input.sessionId,revision:1,parts:[{id:'part-0',text:'前'},{id:'part-1',text:'后'}],note:''}
+   : {schemaVersion:2,sessionId:input.sessionId,revision:1,items:[]};
+  const text = JSON.stringify(plan);
+  const variants = [
+   {choices:[{finish_reason:'stop',message:{content:text}}]},
+   {choices:[{message:{content:[{type:'text',text:text.slice(0,8)},{type:'text',text:text.slice(8)}]}}]},
+   {choices:[{text:'```json\r\n'+text+'\r\n```'}]},
+   {candidates:[{finishReason:'STOP',content:{parts:[{thought:true,text:'忽略'},{text}]}}]},
+   {stop_reason:'end_turn',content:[{type:'thinking',text:'忽略'},{type:'text',text}]},
+  ];
+  for (const value of variants) {
+   await runWithFixture(async()=>{
+    const result = await handleAiStitch(method,{id:'same',input});
+    if (method === 'persona-generate') assert.equal(result.description,'前保持原句。后');
+    else assert.deepEqual(result,plan);
+   },async()=>response(value));
+  }
+  await runWithFixture(async()=>{
+   await assert.rejects(handleAiStitch(method,{id:'invalid',input}),/合法JSON/);
+  },async()=>response({choices:[{message:{content:'```json\n'+text.slice(0,-1)+'\n```'}}]}));
+ });
+}
 test('选定方案在面板打开后被改动时拒绝发送生成请求',async()=>{
  await runWithFixture(async({calls,environment})=>{
   const selection=await namedSelection();savedLibrary(environment).profiles[0].model='changed-model';
