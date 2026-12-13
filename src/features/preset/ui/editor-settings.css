@@ -1,4 +1,16 @@
-/* 预设编辑设置：沿用现有主题，用滑动开关及高亮入口按钮组织为三个紧凑分区。 */
+/* 预设编辑设置与可选条目用量：沿用当前主题，数字宽度稳定，避免异步更新挤动开关。 */
+.pcm-entry-tokens,.pcm-detail-tokens{display:inline-block;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;opacity:.8}
+.pcm-entry-tokens{flex:0 0 auto;min-width:3ch;text-align:right}
+.pcm-dialog .pcm-summary .pcm-token-total{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.pcm-token-total[data-dirty]::before{content:'●';font-size:8px;margin-right:3px;color:var(--pcm-accent,currentColor)}
+@media(max-width:390px){
+  .pcm-dialog .pcm-summary.pcm-summary-selected:has(.pcm-token-total){gap:2px}
+  .pcm-summary-selected .pcm-token-total~* .pcm-summary-extra{display:none}
+  .pcm-dialog .pcm-summary-selected .pcm-token-total~.pcm-library-launch{margin-left:0;max-width:46px;overflow:hidden;text-overflow:ellipsis}
+  .pcm-dialog .pcm-summary.pcm-summary-selected .pcm-token-total~.menu_button,
+  .pcm-dialog .pcm-summary.pcm-summary-selected .pcm-token-total~.pcm-multi-actions .menu_button{padding-inline:3px!important}
+}
+.pcm-detail-tokens{margin-inline-start:8px}
 .pcm-editor-settings{width:min(520px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);border-radius:16px}
 .pcm-editor-settings .pcm-modal-box{box-sizing:border-box;width:100%;max-height:calc(100dvh - 24px);overflow:auto;border-radius:16px;gap:14px}
 .pcm-editor-settings header{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -19,7 +31,7 @@
 /* 状态始终占两行，读写提示或错误出现时不改变居中弹窗和控件位置。 */
 .pcm-editor-settings-status{margin:0;height:3.2em;overflow:auto;overflow-wrap:anywhere;font-size:12px;line-height:1.6}
 .pcm-editor-settings button:focus-visible{outline:2px solid var(--pcm-selection-edge,var(--SmartThemeBodyColor));outline-offset:3px}
-.pcm-editor-settings button:disabled{opacity:.5;cursor:wait}
+.pcm-editor-settings [aria-disabled=true]{cursor:wait}
 /* 常用符号一排，更多符号/模板可展开；浮层仅在选区稳定后出现，保留随机转换按钮。 */
 .pcm-creator-toolbar{position:fixed;z-index:10010;display:flex;flex-direction:column;box-sizing:border-box;width:max-content;padding:5px;border:1px solid var(--SmartThemeBorderColor);border-radius:10px;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);box-shadow:0 4px 18px #0004;user-select:none;overflow:auto;overscroll-behavior:contain}
 .pcm-creator-toolbar[hidden],.pcm-creator-toolbar [hidden]{display:none!important}

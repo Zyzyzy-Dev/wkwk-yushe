@@ -1,8 +1,9 @@
 // 宿主原生列表分组适配：保留原生条目与事件，柏宝箱启用时让出列表所有权。
 import { clone } from '../shared/clone.js';
 import { groupModel, memberGroup, changeGroups, installGroupGate, UNGROUPED } from '../features/preset/native-groups.js';
-import { captureNativeGroupLayout, nativeGroupLayoutIntact } from './native-group-layout.js';
+import { captureNativeGroupLayout, nativeGroupLayoutIntact, updatePresetGroupParts } from './native-group-layout.js';
 import { readNativePresetEntries } from './native-preset-entries.js';
+import { createNativePromptToggle } from './native-prompt-toggle.js';
 
 const PREF = 'preset_compare_native_groups';
 const ROOT = 'pcm-native-groups';
@@ -72,7 +73,7 @@ export function syncPresetGroupCaches(bai, name, before, value) {
 export function installNativeGroups(env) {
     const { openai, script, extensions, regex, presetManager, serial, saveSettingsChecked } = env;
     const settings = extensions.extension_settings;
-    let busy = false, scheduled = 0, observer, fast = null;
+    let busy = false, scheduled = 0, observer, fast = null, delegated = null;
     const signatures = new WeakMap();
     const toolbarSignatures = new WeakMap();
     const retainedToolbars = new Map();
@@ -251,10 +252,31 @@ export function installNativeGroups(env) {
     function clean(list) {
         list.querySelectorAll('[data-pcm-ng]').forEach(el => el.remove());
         list.querySelectorAll('.pcm-ng-hidden,.pcm-ng-off').forEach(el => el.classList.remove('pcm-ng-hidden', 'pcm-ng-off'));
-        list.classList.remove(ROOT);
+        list.classList.remove(ROOT, 'pcm-ng-reserve-handle', 'pcm-ng-tt-handle');
     }
-    // 原生按钮在目标节点上先修改成员状态，完整列表会等 token 统计后重绘。
-    // 冒泡阶段只把已生效的状态显示出来；写盘、计数和最终重绘继续走酒馆自己的路径。
+    function updateMember(view, id, enabled) {
+        const member = view.byId.get(id);
+        if (!member || member.entry.enabled === enabled) return;
+        member.entry.enabled = enabled;
+        const count = view.totals.get(member.groupId);
+        if (!count) return;
+        count.enabled += enabled ? 1 : -1;
+        for (const label of count.labels) {
+            const text = `(${count.enabled}/${count.total})`;
+            if (label.firstChild?.nodeType === 3) label.firstChild.nodeValue = text;
+            else label.textContent = text;
+        }
+    }
+    const toggleMember = createNativePromptToggle({
+        openai, script, fail,
+        ownsList: list => owns('preset') && Boolean(signatures.get(list)?.byId) && !list.closest('.bai-bai-preset-vue-list-host'),
+        currentPreset: () => presetManager.getPresetManager('openai')?.getSelectedPresetName(),
+        sync(event, id, enabled) {
+            syncNativePromptSwitch(event);
+            updateMember(signatures.get(event.currentTarget), id, enabled);
+        },
+    });
+    // 不支持局部试算时，由宿主先处理点击，再在冒泡阶段同步图标。
     function syncNativePromptSwitch(event) {
         const icon = event.target.closest?.('.prompt-manager-toggle-action');
         const pm = openai.promptManager;
@@ -313,14 +335,18 @@ export function installNativeGroups(env) {
         // Reuse the same checkbox when ownership moves between native and Vue lists.
         // Do not force adjacency: another extension may insert its own sibling control.
         if (toolbar.parentElement !== anchor.parentElement) anchor.before(toolbar);
-        const owner = baiOwns(kind), enabled = owns(kind);
+        const owner = baiOwns(kind) || anchor !== list, enabled = !owner && owns(kind);
         if (kind === 'preset') {
+            delegated = enabled ? null : { list, toolbar, anchor };
+            if (enabled) list.addEventListener('click', toggleMember, true);
+            else list.removeEventListener('click', toggleMember, true);
             if (enabled) list.addEventListener('click', syncNativePromptSwitch);
             else list.removeEventListener('click', syncNativePromptSwitch);
         }
         const toggle = toolbar.querySelector('input');
-        toggle.checked = prefs()[kind] !== false; toggle.disabled = busy || Boolean(fast);
-        const toolbarSignature = JSON.stringify([context.key, context.value, context.entries, owner, enabled]);
+        if (toggle.checked !== (prefs()[kind] !== false)) toggle.checked = prefs()[kind] !== false;
+        if (toggle.disabled !== (busy || Boolean(fast))) toggle.disabled = busy || Boolean(fast);
+        const toolbarSignature = JSON.stringify(kind === 'preset' ? [context.key, owner, enabled] : [context.key, context.value, context.entries, owner, enabled]);
         const actions = toolbar.querySelector('.pcm-ng-toolbar-actions');
         if (toolbarSignatures.get(toolbar) !== toolbarSignature) {
             toolbarSignatures.set(toolbar, toolbarSignature); actions.replaceChildren();
@@ -331,20 +357,49 @@ export function installNativeGroups(env) {
                     button('批量归组', '选择条目并调整所属组', () => { void batch(context).catch(fail); }));
             }
         }
-        for (const control of actions.querySelectorAll('button')) control.disabled = busy || Boolean(fast);
+        if (!enabled) {
+            // 交还列表时只清理一次，之后不写柏宝箱的行、容器或控件。
+            if (signatures.delete(list) || list.classList.contains(ROOT)) clean(list);
+            toolbar.querySelector('.pcm-ng-recovery')?.remove();
+            return;
+        }
+        const reserveHandle = kind === 'preset' && Boolean(globalThis.__baiBaiToolkitExtensionInstalled)
+            && settings.baiBaiToolkit?.presetDragOptimizationEnabled === true;
         const updateControls = () => {
+            if (kind === 'preset') {
+                const tt = Boolean(globalThis.__TAURITAVERN__);
+                list.classList.toggle('pcm-ng-reserve-handle', reserveHandle && !tt);
+                list.classList.toggle('pcm-ng-tt-handle', reserveHandle && tt);
+            }
             for (const control of [...toolbar.querySelectorAll('button,input'), ...list.querySelectorAll('[data-pcm-ng] button,[data-pcm-ng] input,[data-pcm-ng="assign"]')]) {
-                control.disabled = busy || (Boolean(fast) && !(kind === 'preset' && control.hasAttribute('data-pcm-fast')));
+                const disabled = busy || (Boolean(fast) && !(kind === 'preset' && control.hasAttribute('data-pcm-fast')));
+                if (control.disabled !== disabled) control.disabled = disabled;
             }
         };
         // 保存忙碌状态只更新控件，不能因保存开始／结束重建相同的分组显示。
-        const signature = toolbarSignature;
+        const signature = kind === 'preset'
+            ? JSON.stringify([context.key, context.value?.prompts, context.entries.map(e => [e.id, e.name]),
+                Array.isArray(context.value?.groups) && context.value.groups.map(g => [g?.id, g?.name])]) : toolbarSignature;
         const rows = [...list.children].filter(el => kind === 'preset' ? el.hasAttribute('data-pm-identifier') : el.classList.contains('regex-script-label'));
         const old = signatures.get(list);
         const unchanged = old?.toolbar === toolbar && old.signature === signature && old.rows.length === rows.length && old.rows.every((r, i) => r === rows[i]);
         let repairs = 0;
         if (unchanged) {
-            if (old.suspended || nativeGroupLayoutIntact(list, old.layout)) { updateControls(); return; }
+            if (old.suspended || nativeGroupLayoutIntact(list, old.layout)) {
+                if (kind === 'preset' && !old.suspended) {
+                    if (JSON.stringify(context.value) !== JSON.stringify(old.context.value)) {
+                        let changed = false;
+                        for (const group of groupModel(context.value, kind).groups) {
+                            if (updatePresetGroupParts(old.parts.get(group.id), group)) changed = true;
+                        }
+                        // 复用的按钮闭包需要最新快照，以便校验下次操作及保存失败后的回滚。
+                        old.context.value = context.value;
+                        if (changed) old.layout = captureNativeGroupLayout(list, rows);
+                    }
+                    for (const entry of context.entries) updateMember(old, entry.id, entry.enabled);
+                }
+                updateControls(); return;
+            }
             repairs = (old.repairs || 0) + 1;
             if (repairs > 1) {
                 // 同一批原生行连续丢控件时停止争抢 DOM；展开行并保留数据，避免微任务死循环。
@@ -360,21 +415,21 @@ export function installNativeGroups(env) {
         toolbar.querySelector('.pcm-ng-recovery')?.remove();
         // 仅在完整绘制成功后提交缓存，异常不能把半成品标为已完成。
         signatures.delete(list); clean(list);
-        const remember = () => signatures.set(list, { signature, rows, toolbar, repairs, layout: captureNativeGroupLayout(list, rows) });
-        if (!enabled) { remember(); updateControls(); return; }
+        const byId = new Map(), totals = new Map(), parts = new Map();
+        const remember = () => signatures.set(list, { signature, rows, toolbar, repairs, byId, totals, parts, context, layout: captureNativeGroupLayout(list, rows) });
         const model = groupModel(context.value, kind);
+        if (kind === 'preset') for (const g of model.groups) parts.set(g.id, { headers: [], rows: [] });
         list.classList.add(ROOT);
         if (kind === 'preset' && !model.groups.length) { remember(); updateControls(); return; }
         const groups = new Map(model.groups.map(g => [g.id, g])), displayed = new Set(); let last = null;
         // 保存后酒馆会重建原生行；一次整理成员和计数，分组有多个显示段时也可复用。
-        const byId = new Map(), totals = new Map();
         const membership = kind === 'preset' ? model.prompts : model.scripts;
         for (const entry of context.entries) {
             const assigned = membership[entry.id]?.groupId;
             const groupId = groups.has(assigned) ? assigned : UNGROUPED;
             if (!byId.has(entry.id)) byId.set(entry.id, { entry, groupId });
             if (!groups.has(groupId)) continue;
-            const count = totals.get(groupId) || { total: 0, enabled: 0 };
+            const count = totals.get(groupId) || { total: 0, enabled: 0, labels: [] };
             count.total++;
             if (entry.enabled) count.enabled++;
             totals.set(groupId, count);
@@ -387,10 +442,13 @@ export function installNativeGroups(env) {
             collapse.classList.add('pcm-ng-chevron'); collapse.dataset.pcmFast = '';
             collapse.setAttribute('aria-expanded', String(!g.collapsed));
             const title = button(`${g.name || g.id}${continuation ? '（续）' : ''}`, '展开或折叠分组', () => act(context, { type: 'collapse', groupId }));
-            title.append(node('small', 'pcm-ng-count', `(${count.enabled}/${count.total})`));
+            const label = node('small', 'pcm-ng-count', `(${count.enabled}/${count.total})`);
+            count.labels?.push(label);
+            title.append(label);
             title.dataset.pcmFast = '';title.classList.add('pcm-ng-title');header.append(collapse,title);
             const checked = kind === 'preset' ? g.enabled !== false : count.total > 0 && count.enabled === count.total;
-            const check = button('', kind === 'preset' ? '组总开关（保留成员自身开关）' : '批量切换组内正则（不改变原生授权）', () => act(context, { type: 'toggle', groupId, enabled: !checked }));
+            const check = button('', kind === 'preset' ? '组总开关（保留成员自身开关）' : '批量切换组内正则（不改变原生授权）', () => act(context, { type: 'toggle', groupId, enabled: check.getAttribute('aria-checked') !== 'true' }));
+            if (kind === 'preset') parts.get(groupId).headers.push({ header, collapse, title, check });
             check.dataset.pcmFast = '';check.classList.add('pcm-ng-switch'); check.setAttribute('role', 'switch'); check.setAttribute('aria-checked', String(checked)); check.setAttribute('aria-label', check.title);
             check.classList.toggle('pcm-ng-mixed', kind === 'regex' && count.enabled > 0 && count.enabled < count.total);
             const track = node('span', 'pcm-ng-track'); track.append(node('span', 'pcm-ng-knob')); check.append(track); header.append(check);
@@ -408,7 +466,8 @@ export function installNativeGroups(env) {
             const { entry, groupId } = member, group = groups.get(groupId);
             if (groupId !== last && (group || (kind !== 'preset' && model.groups.length))) { row.before(makeHeader(groupId, displayed.has(groupId))); displayed.add(groupId); }
             last = groupId;
-            row.classList.toggle('pcm-ng-hidden', Boolean(group?.collapsed)); row.classList.toggle('pcm-ng-off', kind === 'preset' && group?.enabled === false);
+            if (kind === 'preset') parts.get(groupId)?.rows.push(row);
+            else row.classList.toggle('pcm-ng-hidden', Boolean(group?.collapsed));
             if (model.groups.length && kind !== 'preset') {
                 const select = node('select', 'pcm-ng-select'); select.dataset.pcmNg = 'assign'; select.title = `调整“${entry.name}”所属分组`;
                 select.setAttribute('aria-label', select.title); select.append(new Option('未分组', UNGROUPED));
@@ -423,6 +482,7 @@ export function installNativeGroups(env) {
             }
         }
         for (const g of model.groups) if (!displayed.has(g.id)) list.append(makeHeader(g.id));
+        if (kind === 'preset') for (const g of model.groups) updatePresetGroupParts(parts.get(g.id), g);
         remember(); updateControls();
     }
     function refresh() {
@@ -450,6 +510,10 @@ export function installNativeGroups(env) {
     }
     function schedule() { if (!scheduled) scheduled = setTimeout(refresh, 100); }
     observer = new MutationObserver(records => {
+        // 已交还同一张列表时忽略内部更新。换挂载点、工具栏被移除或设置变动仍会刷新。
+        if (delegated && delegated.list === openai.promptManager?.listElement && delegated.list.isConnected
+            && delegated.toolbar.parentElement === delegated.anchor.parentElement && delegated.toolbar.isConnected
+            && records.every(r => delegated.list.contains(r.target)) && !owns('preset')) return;
         // 原生 render(false) 会重建容器/条目（包括鸡尾酒后台统计的第二次 render）。
         // 结构变更在 MutationObserver 微任务内补回分组，不能再等待 100ms 后绘制。
         // 文本统计等非结构更新仍合并；refresh 内断开观察，避免观察自身插入。

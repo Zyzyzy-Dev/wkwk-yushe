@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createReplacementPlan, applyReplacementPlan} from '../src/features/preset/text-replace.js';
+import {buildPresetDraftSnapshot,isPendingPromptDraft} from '../src/features/preset/entry-drafts.js';
 
 const source = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 function sliceBetween(startMarker, endMarker) {
@@ -15,7 +16,7 @@ const transactionCode = sliceBetween('function applyTextReplacement(', 'function
 const exportCode = sliceBetween('async function exportPreset(', 'function rowById(');
 const preset = text => ({prompts: [{identifier: 'a', name: 'entry', content: text, enabled: true}]});
 
-function harness() {
+function harness(choosePresetSave) {
   const state = {
     old: preset('other side'), new: preset('cat before'), oldName: 'old.json', newName: 'new.json',
     tavernSource: {old: 'old', new: 'new'}, dirty: {old: false, new: false}, modified: {old: new Set(), new: new Set()},
@@ -26,6 +27,8 @@ function harness() {
   const inlineDrafts = new WeakMap(), textReplaceLineages = new WeakMap(), exportingPresets = new Set();
   const undo = [], requests = [], notices = [], summaries = [], button = {disabled: false};
   const dependencies = {
+    choosePresetSave, shell:()=>({}), buildPresetDraftSnapshot, isPendingPromptDraft,
+    hasPendingInlineDrafts:Function('state','inlineDrafts','isPendingPromptDraft',sliceBetween('function hasPendingInlineDrafts(', 'async function saveSideToTavern(')+';return hasPendingInlineDrafts;')(state,inlineDrafts,isPendingPromptDraft),
     state, inlineDrafts, textReplaceLineages, exportingPresets, singleSide: null, tempLibrarySide: null, variablePanels: new Map(),
     filtered: side => state[side].prompts, getBaiBaiGroupState: () => null,
     clone: structuredClone, equalValues: (a, b) => JSON.stringify(a) === JSON.stringify(b), applyReplacementPlan,
@@ -44,6 +47,32 @@ function replaceText(env) {
   env.applyTextReplacement('new', plan, plan.matches.map(match => match.key), context);
   return env.undo.at(-1);
 }
+
+test('export asks about inline drafts, keeps them in place and respects both choices',async()=>{
+  for (const choice of ['save','base',null]) {
+    const env=harness(({exporting})=>{assert.equal(exporting,true);return choice;});
+    const prompt=env.state.new.prompts[0],draft={name:'草稿名',content:'草稿'};
+    env.inlineDrafts.set(prompt,draft);env.resolve({status:'saved'});
+    await env.exportPreset('new');
+    assert.equal(env.requests.length,choice?1:0);
+    if(choice) {
+      assert.deepEqual(env.requests[0].payload.preset.prompts[0],choice==='save'?{...prompt,...draft}:prompt);
+      assert.equal(env.state.dirty.new,true);
+    }
+    assert.equal(prompt.content,'cat before');
+    assert.equal(env.inlineDrafts.get(prompt),draft);
+  }
+});
+
+test('editing during export confirmation invalidates the pending download',async()=>{
+  const env=harness(()=>{draft.content='changed';return 'save';});
+  const draft={content:'draft'};
+  env.inlineDrafts.set(env.state.new.prompts[0],draft);
+  await env.exportPreset('new');
+  assert.equal(env.requests.length,0);
+  assert.match(env.notices[0].message,/重新导出/);
+  assert.equal(env.button.disabled,false);
+});
 
 test('confirmed export after an actual replacement undo marks the reverted editor text dirty', async () => {
   const env = harness(), action = replaceText(env), lineage = env.getTextReplaceLineage(env.state.new);

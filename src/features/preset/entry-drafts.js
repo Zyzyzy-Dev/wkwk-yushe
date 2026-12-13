@@ -13,6 +13,8 @@ export function applyPromptDraft(prompt,draft){
   for(const [key,fallback] of [['name',''],['role','system'],['content','']]){
     if(!owns(draft,key))continue;
     const value=String(draft[key]??fallback),previous=String(prompt[key]??fallback);
+    // textarea 读取时把 CRLF 和 CR 归一成 LF。只改其它字段时保留原文。
+    if(key==='content'&&value===previous.replace(/\r\n?/g,'\n'))continue;
     if(value!==previous)next[key]=value;
   }
   if(owns(draft,'trigger')){

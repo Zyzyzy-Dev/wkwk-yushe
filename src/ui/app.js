@@ -132,12 +132,25 @@ function openVarPanel(side){
   variablePanels.set(side,{preset,panel:variablePanel});
 }
 import { createToolboxHome } from './home/home.js';
+import {createEntryTokens} from '../features/preset/ui/entry-tokens.js';
 import {normalizeEditorPreferences,initializeImportedGroups} from '../features/preset/editor-preferences.js';
 import {openEditorSettings} from '../features/preset/ui/editor-settings.js';
 let editorPreferences=normalizeEditorPreferences();
-function setEditorPreferences(value){editorPreferences=normalizeEditorPreferences(value);}
+let entryTokens=null;
+function stopEntryTokens(){entryTokens?.dispose();entryTokens=null;}
+function startEntryTokens(){
+  stopEntryTokens();
+  if(editorPreferences.showEntryTokens)entryTokens=createEntryTokens(message=>host.request('preset-entry-tokens',message));
+}
+function setEditorPreferences(value){
+  const previous=editorPreferences;
+  editorPreferences=normalizeEditorPreferences(value);
+  if(previous.showEntryTokens!==editorPreferences.showEntryTokens&&toolboxView==='editor'&&document.querySelector('.pcm-app')){
+    startEntryTokens();renderAll();
+  }
+}
 function resetImportedGroups(side){initializeImportedGroups(state.groupCollapsed,side,state[side],editorPreferences.collapseGroups);}
-function showEditorSettings(){openEditorSettings({parent:shell(),host,onPreferences:setEditorPreferences});}
+function showEditorSettings(){openEditorSettings({parent:shell(),host,onPreferences:setEditorPreferences,initial:editorPreferences});}
 import { createSnapshotPanel } from '../features/snapshot/ui/snapshot-panel.js';
 import { createPersonaPanel } from '../features/persona/ui/persona-panel.js';
 import { createApiPanel } from '../features/api/ui/api-panel.js';
@@ -367,11 +380,11 @@ function showSnapshots(quick=false){
   dialog.append(snapshotPanel.element);dialog.scrollTop=0;void snapshotPanel.refresh();
 }
 // 页面切换清掉外层滚动，避免矮屏首页/详情的滚动偏移把新页面头部推入安全区。
-function showToolbox(){closePersonaPanel();closeSnapshotPanel();closeWorldbookWorkbench();closeApiPanel();const dialog=document.getElementById(APP_ID+'-dialog');if(!dialog)return;toolboxView='home';paneLayout?.cancel();dialog.querySelector('.pcm-toolbox-home')?.classList.remove('pcm-view-hidden');dialog.querySelector('.pcm-app')?.classList.add('pcm-view-hidden');dialog.scrollTop=0;}
+function showToolbox(){stopEntryTokens();closePersonaPanel();closeSnapshotPanel();closeWorldbookWorkbench();closeApiPanel();const dialog=document.getElementById(APP_ID+'-dialog');if(!dialog)return;toolboxView='home';paneLayout?.cancel();dialog.querySelector('.pcm-toolbox-home')?.classList.remove('pcm-view-hidden');dialog.querySelector('.pcm-app')?.classList.add('pcm-view-hidden');dialog.scrollTop=0;}
 function showEditor(fromShortcut=false){
   closePersonaPanel();closeSnapshotPanel();closeWorldbookWorkbench();closeApiPanel();
   const dialog=document.getElementById(APP_ID+'-dialog');if(!dialog)return;
-  toolboxView='editor';dialog.querySelector('.pcm-toolbox-home')?.classList.add('pcm-view-hidden');
+  toolboxView='editor';startEntryTokens();dialog.querySelector('.pcm-toolbox-home')?.classList.add('pcm-view-hidden');
   const app=dialog.querySelector('.pcm-app');app.classList.remove('pcm-view-hidden');
   if(fromShortcut&&!app.dataset.editorVisited&&preferredSingleSide)setSingleSide(preferredSingleSide);
   app.dataset.editorVisited='1';dialog.scrollTop=0;paneLayout?.refresh();restorePanelState(dialog);
@@ -532,7 +545,7 @@ function similarityOf(id,side){const key=pairFor(id,side),c=state.cache.similari
 function badgeText(id,side){const status=statusOf(id,side);if(status==='changed'&&state.showSimilarity){const sim=similarityOf(id,side);if(sim!==null&&sim!==undefined){const {old:o,new:n}=comparisonPrompts(id,side);const norm=t=>state.ignoreWhitespace?String(t||'').replace(/\s+/g,''):String(t||''),ol=norm(o&&o.content).length,nl=norm(n&&n.content).length,pct=Math.round(Math.abs(nl-ol)/(Math.max(ol,nl)||1)*100);if(pct>0){const less=(side==='old')===(nl>ol);return(less?'少 ':'多 ')+pct+'%';}return '差异 '+Math.round((1-sim)*100)+'%';}}return statusText[status];}
 function statusOf(id,side=state.activeSide){return pairFor(id,side)?.status||'same';}
 const statusText={uncertain:'未确定对应',removed:'新版已删除',added:'新版新增',changed:'内容已修改',same:'内容相同'};
-function ordered(side){const preset=state[side],entry=promptOrderEntry(preset),map=state.cache.maps[side];if(entry&&preset.prompt_order?.[0]!==entry){const index=preset.prompt_order.indexOf(entry);preset.prompt_order.splice(index,1);preset.prompt_order.unshift(entry);}if(entry?.order?.length){const out=[],seen=new Set();for(const item of entry.order){const id=typeof item==='string'?item:item?.identifier,p=map?.get(id);if(p&&!seen.has(id)){seen.add(id);out.push(p);}}for(const p of preset?.prompts||[])if(!seen.has(p.identifier)){seen.add(p.identifier);out.push(p);}state.cache.ordered[side]=out;return out;}const out=(preset?.prompts||[]).slice();state.cache.ordered[side]=out;return out;}
+function ordered(side){const preset=state[side],entry=promptOrderEntry(preset),map=state.cache.maps[side];if(entry?.order?.length){const out=[],seen=new Set();for(const item of entry.order){const id=typeof item==='string'?item:item?.identifier,p=map?.get(id);if(p&&!seen.has(id)){seen.add(id);out.push(p);}}for(const p of preset?.prompts||[])if(!seen.has(p.identifier)){seen.add(p.identifier);out.push(p);}state.cache.ordered[side]=out;return out;}const out=(preset?.prompts||[]).slice();state.cache.ordered[side]=out;return out;}
 let singleSide=null;
 const editorSideKey='preset-compare-migrator.editor-single-side';
 let preferredSingleSide=null;
@@ -584,9 +597,18 @@ function refreshDraftIndicators(side,id){
   for(const [key,row] of state.cache.rows[side]){if(id&&id!==key)continue;const prompt=byId(side).get(key),warning=row.querySelector('.pcm-draft-warning');if(warning)warning.hidden=!prompt||!showsDraftWarning(side,prompt);row._k='';}
 }
 function rememberInlineDraft(prompt,form,side){
+  const previous=inlineDrafts.get(prompt);
   const draft=Object.fromEntries(new FormData(form));
   if(isPendingPromptDraft(prompt,draft))inlineDrafts.set(prompt,draft);else inlineDrafts.delete(prompt);
   refreshDraftIndicators(side,prompt.identifier);
+  if(entryTokens){
+    const saved=inlineDrafts.get(prompt);
+    if((previous?.content??prompt.content)===(saved?.content??prompt.content)
+      &&(previous?.role??prompt.role)===(saved?.role??prompt.role))return;
+    entryTokens.bind(form.querySelector('.pcm-detail-tokens'),prompt,saved,true);
+    entryTokens.bind(state.cache.rows[side].get(prompt.identifier)?.querySelector('.pcm-entry-tokens'),prompt,saved,true);
+    refreshTokenTotal(side,true);
+  }
 }
 // 双栏迁移入口与分组操作；沿用当前草稿，既有条目对象保持以保护WeakMap表单草稿。
 const GROUP_EDIT_ICON='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg>';
@@ -634,13 +656,23 @@ function togglePresetGroupPower(side,groupId){
   preset.extensions=next.extensions;state.dirty[side]=true;renderList(side);
  }catch(error){pcmToastr.error(error.message);}
 }
+function refreshTokenTotal(side,editing=false,label=document.querySelector('[data-summary="'+side+'"] .pcm-summary-text')){
+  if(!label)return false;
+  const preset=entryTokens&&(!singleSide||singleSide===side)&&(!tempLibrarySide||tempLibrarySide===side)&&state[side];
+  label.classList.toggle('pcm-token-total',!!preset);
+  label.toggleAttribute('data-dirty',!!preset&&state.dirty[side]);
+  entryTokens?.summarize(label,preset,inlineDrafts,editing);
+  if(!preset)label.removeAttribute('title');
+  return !!preset;
+}
 function setSummaryText(summary,text,side){
   let label=summary.querySelector('.pcm-summary-text');if(!label){label=el('span','pcm-summary-text');summary.replaceChildren(label);}
-  label.textContent=text;let check=summary.querySelector('[data-action=check-preset]');
+  if(!refreshTokenTotal(side,false,label))label.textContent=text;
+  let check=summary.querySelector('[data-action=check-preset]');
   if(!check){check=btn('检查','check-preset','pcm-check-launch',side);check.setAttribute('aria-label','结构检查');check.title='检查当前侧启用预设的标签、宏与符号';summary.append(check);}
   check.disabled=!state[side];
   let warning=summary.querySelector('[data-action=toggle-draft-markers]');if(!warning){warning=btn('','toggle-draft-markers','pcm-draft-toggle',side);warning.innerHTML=DRAFT_WARNING_SVG;warning.setAttribute('aria-label','显示条目未保存标记');warning.title='显示尚未在条目内保存的编辑；不表示结构错误';summary.insertBefore(warning,check);}
-  if(side==='old'){let migrate=summary.querySelector('[data-action=migrate-added]');if(!migrate){migrate=btn('一键迁移','migrate-added','pcm-migration-launch');migrate.title='迁移新增条目到新版';summary.insertBefore(migrate,warning);}migrate.hidden=!!(singleSide||tempLibrarySide);migrate.disabled=!state.old||!state.new;}
+  if(side==='old'){let migrate=summary.querySelector('[data-action=migrate-added]');if(!migrate){migrate=btn('迁移','migrate-added','pcm-migration-launch');migrate.prepend(el('span','pcm-summary-extra','一键'));migrate.setAttribute('aria-label','一键迁移');migrate.title='迁移新增条目到新版';summary.insertBefore(migrate,warning);}migrate.hidden=!!(singleSide||tempLibrarySide);migrate.disabled=!state.old||!state.new;}
   let library=summary.querySelector('[data-action=toggle-temp-library]');
   if(!library){library=btn('临时库','toggle-temp-library','pcm-library-launch',side);library.title='打开临时库，拖入这一侧预设';summary.insertBefore(library,warning);}
   library.textContent='临时库'+(tempLibrarySession.items.size?' ('+tempLibrarySession.items.size+')':'');library.disabled=!state[side];library.setAttribute('aria-pressed',String(tempLibrarySide===side));
@@ -829,7 +861,7 @@ function setupViewportPin(dialog){const touchLikely=matchMedia('(pointer: coarse
 let viewportPinCleanup=null;
 /* 关闭即销毁：面板 DOM/监听/观察者/定时器全部释放，重开由 shell() 重建（state 数据保留，秒恢复）。幂等；
    销毁时强制交互锁归零并 flush 待重载（渲染空守卫跳过，仅同步数据），防锁泄漏卡死后续 PRESET_CHANGED。 */
-function destroyPanel(dialog){closeTempLibrary(false);closeMigrationDialog();closePresetCheck();closeTextReplacePanels();presetGroupDrag?.destroy();presetGroupDrag=null;if(singleSide){singleFilters[singleSide]=state.filter[singleSide];state.filter[singleSide]=dualFilters[singleSide];singleSide=null;}presetSelects?.destroy();presetSelects=null;dialog?.querySelector('[data-compare]')?._pcmDisposeHighlight?.();closeRegexPanel();closeVariablesPanel();closePersonaPanel();closeSnapshotPanel();closeWorldbookWorkbench();closeApiPanel();if(!dialog||!dialog.isConnected)return;paneLayout?.destroy();paneLayout=null;worldbookPlacement?.cancel(false);worldbookPlacement=null;stopDragAutoScroll();cleanupTouchDrag();cleanupPointerDrag();cleanupRegexDrag();clearTimeout(searchTimers.old);clearTimeout(searchTimers.new);searchTimers.old=searchTimers.new=null;touchDrag=null;outerScrollTouch=null;dropMarker=null;dropClass='';dropEndList=null;html5DragPointer=null;pcmInteractionLock=0;for(const [side,name] of [...pcmPendingReload]){pcmPendingReload.delete(side);reloadSideFromTavern(side,name);}if(viewportPinCleanup){try{viewportPinCleanup();}catch{}viewportPinCleanup=null;}tavernPresetPickerData.clear();state.cache.similarity.clear();state.cache.rows.old.clear();state.cache.rows.new.clear();dialog.remove();host.notify('close');}
+function destroyPanel(dialog){stopEntryTokens();closeTempLibrary(false);closeMigrationDialog();closePresetCheck();closeTextReplacePanels();presetGroupDrag?.destroy();presetGroupDrag=null;if(singleSide){singleFilters[singleSide]=state.filter[singleSide];state.filter[singleSide]=dualFilters[singleSide];singleSide=null;}presetSelects?.destroy();presetSelects=null;dialog?.querySelector('[data-compare]')?._pcmDisposeHighlight?.();closeRegexPanel();closeVariablesPanel();closePersonaPanel();closeSnapshotPanel();closeWorldbookWorkbench();closeApiPanel();if(!dialog||!dialog.isConnected)return;paneLayout?.destroy();paneLayout=null;worldbookPlacement?.cancel(false);worldbookPlacement=null;stopDragAutoScroll();cleanupTouchDrag();cleanupPointerDrag();cleanupRegexDrag();clearTimeout(searchTimers.old);clearTimeout(searchTimers.new);searchTimers.old=searchTimers.new=null;touchDrag=null;outerScrollTouch=null;dropMarker=null;dropClass='';dropEndList=null;html5DragPointer=null;pcmInteractionLock=0;for(const [side,name] of [...pcmPendingReload]){pcmPendingReload.delete(side);reloadSideFromTavern(side,name);}if(viewportPinCleanup){try{viewportPinCleanup();}catch{}viewportPinCleanup=null;}tavernPresetPickerData.clear();state.cache.similarity.clear();state.cache.rows.old.clear();state.cache.rows.new.clear();dialog.remove();host.notify('close');}
 /* 重开恢复：销毁重建后从 state 还原搜索词/筛选并填列表（勾选框由 installHeaderToggles 建时初始化）；rAF 先出框架再渲染。 */
 function restorePanelState(dialog){if(!state.old&&!state.new)return;for(const side of['old','new']){const input=dialog.querySelector('[data-search="'+side+'"]');if(input)input.value=state.query[side];const sel=dialog.querySelector('[data-filter="'+side+'"]');if(sel)sel.value=state.filter[side];}requestAnimationFrame(()=>{if(dialog.isConnected)renderAll(false);});}
 let presetSelects=null;
@@ -845,11 +877,20 @@ function replaceImportedPreset(side,preset,fileName,tavernSource){
 }
 async function loadFile(side,file){try{replaceImportedPreset(side,JSON.parse(await file.text()),file.name,null);}catch(e){pcmToastr.error(e.message,'导入失败');}}
 function renderAll(keepScroll=true,revealCompare=false){if(!document.getElementById(APP_ID+'-dialog'))return;for(const [side,record] of textReplacePanels){if(state[side]!==record.preset)closeTextReplace(side);else record.panel.refresh?.();}renderList('old',keepScroll);renderList('new',keepScroll);syncTempLibraryControls();if(singleSide&&textReplacePanels.has(singleSide))return;if(!singleSide&&!tempLibrarySide&&state.freeSelect.enabled&&state.freeSelect.oldId&&state.freeSelect.newId)renderFreeCompare(revealCompare);else if(state.activeId)renderCompare(revealCompare);if(document.querySelector('[data-regex-panel].open'))renderRegexPanel();}
-function createPromptRow(side,p){const status=statusOf(p.identifier,side),enabled=promptEnabled(side,p),groupState=getBaiBaiGroupState(state[side]),selectedForGroup=state.grouping.side===side&&state.grouping.startId===p.identifier,selectedForFree=state.freeSelect.enabled&&(tempLibrarySide?(side===tempLibrarySide&&state.activeSide===side&&state.activeId===p.identifier):state.freeSelect[side+'Id']===p.identifier),selectedForMs=state.multiSelect.enabled&&state.multiSelect.selected[side].has(p.identifier),row=el('article','pcm-row'+(enabled?'':' pcm-row-disabled')+(isComparisonActive(side,p.identifier)?' active':'')+(selectedForGroup?' pcm-group-selected':'')+(selectedForFree?' pcm-free-selected':'')+(selectedForMs?' pcm-ms-selected':'')),open=el('button','pcm-open');/* 行不带 draggable：桌面拖拽全走指针路径；WebView2(TauriTavern) 下 draggable=true 会在指针移动时启动原生 DnD 手势，dragstart 不触发却把 pointer 流用 pointercancel 掐死 → 拖拽秒退（v1.4.6 教训）。 */row.title=comparisonHint(p.identifier,side);row.dataset.dragId=p.identifier;row.dataset.dragSide=side;open.type='button';open.dataset.open=p.identifier;open.dataset.side=side;const title=el('span','pcm-row-title');title.append(el('span','pcm-name',p.name||'(未命名)'));const warning=el('span','pcm-draft-warning');warning.innerHTML=DRAFT_WARNING_SVG;warning.hidden=!showsDraftWarning(side,p);warning.title='条目有未保存编辑';warning.setAttribute('role','img');warning.setAttribute('aria-label','条目有未保存编辑');title.append(warning);const tags=el('span','pcm-operation-tags');const enabledSwitch=el('span','pcm-switch '+(enabled?'pcm-op-enabled':'pcm-op-disabled'));enabledSwitch.setAttribute('role','switch');enabledSwitch.setAttribute('aria-checked',String(enabled));enabledSwitch.title=enabled?'已启用':'已禁用';const switchTrack=el('span','pcm-switch-track');switchTrack.append(el('span','pcm-switch-knob'));enabledSwitch.append(switchTrack);tags.append(enabledSwitch);if(state.dragged[side].has(p.identifier))tags.append(el('span','pcm-op-tag pcm-op-dragged','已拖拽'));if(state.modified[side].has(p.identifier))tags.append(el('span','pcm-op-tag pcm-op-modified','已修改'));title.append(tags);open.append(title,el('code','',p.identifier));const rowActions=el('span','pcm-row-actions'),dupBtn=el('button','pcm-row-action','⧉'),delBtn=el('button','pcm-row-action pcm-row-del','🗑');dupBtn.type='button';dupBtn.title='复制此条目';dupBtn.dataset.action='duplicate-prompt';dupBtn.dataset.side=side;dupBtn.dataset.id=p.identifier;delBtn.type='button';delBtn.title='删除此条目';delBtn.dataset.action='delete-prompt';delBtn.dataset.side=side;delBtn.dataset.id=p.identifier;rowActions.append(dupBtn,delBtn);row.append(open,rowActions,el('span','pcm-badge pcm-'+status,badgeText(p.identifier,side)));return row;}
+function createPromptRow(side,p){const status=statusOf(p.identifier,side),enabled=promptEnabled(side,p),groupState=getBaiBaiGroupState(state[side]),selectedForGroup=state.grouping.side===side&&state.grouping.startId===p.identifier,selectedForFree=state.freeSelect.enabled&&(tempLibrarySide?(side===tempLibrarySide&&state.activeSide===side&&state.activeId===p.identifier):state.freeSelect[side+'Id']===p.identifier),selectedForMs=state.multiSelect.enabled&&state.multiSelect.selected[side].has(p.identifier),row=el('article','pcm-row'+(enabled?'':' pcm-row-disabled')+(isComparisonActive(side,p.identifier)?' active':'')+(selectedForGroup?' pcm-group-selected':'')+(selectedForFree?' pcm-free-selected':'')+(selectedForMs?' pcm-ms-selected':'')),open=el('button','pcm-open');/* 行不带 draggable：桌面拖拽全走指针路径；WebView2(TauriTavern) 下 draggable=true 会在指针移动时启动原生 DnD 手势，dragstart 不触发却把 pointer 流用 pointercancel 掐死 → 拖拽秒退（v1.4.6 教训）。 */row.title=comparisonHint(p.identifier,side);row.dataset.dragId=p.identifier;row.dataset.dragSide=side;open.type='button';open.dataset.open=p.identifier;open.dataset.side=side;const title=el('span','pcm-row-title');title.append(el('span','pcm-name',p.name||'(未命名)'));const warning=el('span','pcm-draft-warning');warning.innerHTML=DRAFT_WARNING_SVG;warning.hidden=!showsDraftWarning(side,p);warning.title='条目有未保存编辑';warning.setAttribute('role','img');warning.setAttribute('aria-label','条目有未保存编辑');title.append(warning);if(entryTokens)title.append(el('span','pcm-entry-tokens'));const tags=el('span','pcm-operation-tags');const enabledSwitch=el('span','pcm-switch '+(enabled?'pcm-op-enabled':'pcm-op-disabled'));enabledSwitch.setAttribute('role','switch');enabledSwitch.setAttribute('aria-checked',String(enabled));enabledSwitch.title=enabled?'已启用':'已禁用';const switchTrack=el('span','pcm-switch-track');switchTrack.append(el('span','pcm-switch-knob'));enabledSwitch.append(switchTrack);tags.append(enabledSwitch);if(state.dragged[side].has(p.identifier))tags.append(el('span','pcm-op-tag pcm-op-dragged','已拖拽'));if(state.modified[side].has(p.identifier))tags.append(el('span','pcm-op-tag pcm-op-modified','已修改'));title.append(tags);open.append(title,el('code','',p.identifier));const rowActions=el('span','pcm-row-actions'),dupBtn=el('button','pcm-row-action','⧉'),delBtn=el('button','pcm-row-action pcm-row-del','🗑');dupBtn.type='button';dupBtn.title='复制此条目';dupBtn.dataset.action='duplicate-prompt';dupBtn.dataset.side=side;dupBtn.dataset.id=p.identifier;delBtn.type='button';delBtn.title='删除此条目';delBtn.dataset.action='delete-prompt';delBtn.dataset.side=side;delBtn.dataset.id=p.identifier;rowActions.append(dupBtn,delBtn);row.append(open,rowActions,el('span','pcm-badge pcm-'+status,badgeText(p.identifier,side)));return row;}
 /* 行级 DOM 复用（仿 paintBackdrop 的 _k 键控）：渲染键必须覆盖 createPromptRow 的全部视觉状态，改 createPromptRow 时同步改 rowKey；
    复用前剥掉拖拽临时类防脏；renderList 每轮 prune 未命中项，删除条目后不泄漏缓存。 */
-function rowKey(side,p){const groupState=getBaiBaiGroupState(state[side]);return[p.identifier,counterpartId(side,p.identifier),comparisonHint(p.identifier,side),statusOf(p.identifier,side),promptEnabled(side,p),isComparisonActive(side,p.identifier),state.grouping.side===side&&state.grouping.startId===p.identifier,state.freeSelect.enabled&&(tempLibrarySide?(side===tempLibrarySide&&state.activeSide===side&&state.activeId===p.identifier):state.freeSelect[side+'Id']===p.identifier),state.multiSelect.enabled&&state.multiSelect.selected[side].has(p.identifier),state.dragged[side].has(p.identifier),state.modified[side].has(p.identifier),showsDraftWarning(side,p),badgeText(p.identifier,side),p.name||''].join('|');}
-function rowFor(side,p,used){if(used)used.add(p.identifier);const key=rowKey(side,p),cache=state.cache.rows[side],cached=cache.get(p.identifier);if(cached&&cached._k===key){cached.classList.remove('pcm-drop-before','pcm-drop-after','pcm-dragging');return cached;}const row=createPromptRow(side,p);row._k=key;cache.set(p.identifier,row);return row;}
+function rowKey(side,p){return[!!entryTokens,p.identifier,counterpartId(side,p.identifier),comparisonHint(p.identifier,side),statusOf(p.identifier,side),promptEnabled(side,p),isComparisonActive(side,p.identifier),state.grouping.side===side&&state.grouping.startId===p.identifier,state.freeSelect.enabled&&(tempLibrarySide?(side===tempLibrarySide&&state.activeSide===side&&state.activeId===p.identifier):state.freeSelect[side+'Id']===p.identifier),state.multiSelect.enabled&&state.multiSelect.selected[side].has(p.identifier),state.dragged[side].has(p.identifier),state.modified[side].has(p.identifier),showsDraftWarning(side,p),badgeText(p.identifier,side),p.name||''].join('|');}
+function rowFor(side,p,used){
+  used?.add(p.identifier);
+  const key=rowKey(side,p),cache=state.cache.rows[side];
+  let row=cache.get(p.identifier);
+  if(row&&row._k===key)row.classList.remove('pcm-drop-before','pcm-drop-after','pcm-dragging');
+  else {row=createPromptRow(side,p);row._k=key;cache.set(p.identifier,row);}
+  // 同 ID 的正文、身份或草稿可能已替换，数字单独绑定，不让正文进入渲染键。
+  entryTokens?.bind(row.querySelector('.pcm-entry-tokens'),p,inlineDrafts.get(p));
+  return row;
+}
 function groupMeta(side){const groupState=getBaiBaiGroupState(state[side]);if(!groupState?.groups?.length)return null;return{state:groupState,groups:new Map(groupState.groups.map(group=>[String(group.id),group]))};}
 function renderInjectedList(side,used){const preset=state[side],list=document.querySelector('[data-list="'+side+'"]'),summary=document.querySelector('[data-summary="'+side+'"]');if(!list)return;list.replaceChildren();const pane=list.closest('.pcm-pane');const groupBtn=pane?.querySelector('[data-action=new-group]');if(groupBtn){groupBtn.disabled=!preset;groupBtn.textContent=state.grouping.side===side?'取消':'分组';}if(!preset){pane?.classList.remove('pcm-loaded');setSummaryText(summary,'导入后显示条目',side);return;}pane?.classList.add('pcm-loaded');document.querySelector('[data-file-name="'+side+'"]').textContent=state[side+'Name'];const prompts=filtered(side),counts={uncertain:0,changed:0,removed:0,added:0,same:0};ordered(side).forEach(p=>counts[statusOf(p.identifier,side)]++);setSummaryText(summary,preset.prompts.length+' 条 · 修改 '+counts.changed+' · '+(side==='old'?'新版删除 '+counts.removed:'新增 '+counts.added)+(counts.uncertain?' · 未确定 '+counts.uncertain:'')+(state.dirty[side]?' · 有未导出修改':''),side);const meta=groupMeta(side);const groupingBar=el('div','pcm-range-group-bar');if(state.grouping.side===side)groupingBar.append(el('span','pcm-range-group-hint',state.grouping.startId?'已选起点，请点击终点（包含中间全部条目）':'请点击范围的第一条，再点击最后一条'));if(state.grouping.side===side)list.append(groupingBar);if(!meta){for(const p of prompts)list.append(rowFor(side,p,used));return;}const ungroupedKeys=new Map();let ungroupedStart=null;for(const p of ordered(side)){const id=meta.state.prompts?.[p.identifier]?.groupId;if(id&&meta.groups.has(String(id))){ungroupedStart=null;continue;}ungroupedStart??=p.identifier;ungroupedKeys.set(p.identifier,JSON.stringify(['ungrouped',ungroupedStart]));}const groupCounts=new Map();for(const cp of prompts){const rg2=meta.state.prompts?.[cp.identifier]?.groupId,g2=rg2&&meta.groups.has(String(rg2))?String(rg2):'';const k2=g2||ungroupedKeys.get(cp.identifier);groupCounts.set(k2,(groupCounts.get(k2)||0)+1);}let currentKey=Symbol('start'),currentBody=null,currentCollapsed=false;for(const prompt of prompts){const rawGroupId=meta.state.prompts?.[prompt.identifier]?.groupId,groupId=rawGroupId&&meta.groups.has(String(rawGroupId))?String(rawGroupId):'',key=groupId||ungroupedKeys.get(prompt.identifier);if(key!==currentKey){currentKey=key;const groupData=groupId?meta.groups.get(groupId):null,gk='g:'+side+':'+key;currentCollapsed=!!state.groupCollapsed[gk];const group=el('section','pcm-group'+(groupId?'':' pcm-ungrouped')+(currentCollapsed?' pcm-collapsed':''));group._pcmGroupKey=gk;group._pcmPromptIds=[];if(groupId){group.dataset.groupId=groupId;group.dataset.groupSide=side;}const head=el('header','pcm-group-head'),toggle=el('button','pcm-group-toggle'),title=el('span','pcm-group-title',groupData?.name||'\u672a\u5206\u7ec4'),actions=el('span','pcm-group-actions');toggle.type='button';toggle.dataset.action='toggle-group';toggle.dataset.side=side;toggle.dataset.groupKey=gk;toggle.setAttribute('aria-expanded',String(!currentCollapsed));toggle.append(el('span','pcm-group-caret',currentCollapsed?'\u25b6':'\u25bc'),title,el('small','',String(groupCounts.get(key)||0)+' \u6761'));if(groupId){appendPresetGroupActions(actions,group,groupData,side);if(state.grouping.side===side&&String(state.grouping.groupId)===groupId)actions.append(btn('\u5b8c\u6210\u5206\u7ec4','finish-group','pcm-group-finish',side));}head.append(toggle,actions);group.append(head);currentBody=el('div','pcm-group-body');currentBody.hidden=currentCollapsed;group.append(currentBody);list.append(group);}currentBody.parentElement._pcmPromptIds.push(prompt.identifier);if(!currentCollapsed)currentBody.append(rowFor(side,prompt,used));}}
 function renderList(side,keepScroll=true){const list=document.querySelector('[data-list="'+side+'"]');if(!list)return;withListOrderIndex(side,()=>{const st=list.scrollTop,used=new Set();try{renderInjectedList(side,used);appendUnInjectedGroup(side,list,used);}finally{const cache=state.cache.rows[side];for(const id of[...cache.keys()])if(!used.has(id))cache.delete(id);}bindEnabledTags(side);renderMultiDelete(side);syncTempLibraryControls();list.scrollTop=keepScroll?st:0;});}
@@ -1017,7 +1058,9 @@ const triggerOptions=[['','所有选项（默认）'],['normal','正常'],['cont
 function scrollToCompare(node){requestAnimationFrame(()=>{node.scrollIntoView({behavior:matchMedia('(hover: none)').matches?'auto':'smooth',block:'start'});});}
 function renderCompare(reveal=false){if(tempLibrarySide){renderTempLibraryDetail(reveal);return;}if(singleSide){renderSingleDetail(reveal);return;}const detail=document.querySelector('[data-compare]');if(!detail)return;const {old:oldPrompt,new:newPrompt}=comparisonPrompts(state.activeId);if(!oldPrompt&&!newPrompt){hideCompare();return;}const status=statusOf(state.activeId),current=(state.activeSide==='old'?oldPrompt:newPrompt)||oldPrompt||newPrompt;const wasHidden=detail.classList.contains('pcm-hidden'),dlg=detail.closest('.pcm-dialog'),dlgSt=wasHidden?null:(dlg?dlg.scrollTop:0),ownSt=wasHidden?null:detail.scrollTop;detail._pcmDisposeHighlight?.();detail.replaceChildren();detail.classList.remove('pcm-hidden');const head=el('header','pcm-compare-head'),info=el('div');info.append(el('span','pcm-badge pcm-'+status,statusText[status]),el('h3','',current.name||'(未命名)'));const hint=comparisonHint(state.activeId);if(hint)info.append(el('small','',hint));const actions=el('div','pcm-compare-actions');if(oldPrompt&&status!=='uncertain')actions.append(btn(newPrompt?'用旧版覆盖新版':'迁移到新版','migrate','pcm-primary','old'));if(newPrompt&&status!=='uncertain')actions.append(btn(oldPrompt?'用新版覆盖旧版':'迁移到旧版','migrate','pcm-primary','new'));const close=btn('×','collapse','pcm-collapse');close.title='收起对比';actions.append(close);head.append(info,actions);if(oldPrompt&&newPrompt)appendDiff(head);detail.append(head);const forms=el('div','pcm-version-forms');forms.append(versionEditor('old',oldPrompt),versionEditor('new',newPrompt));detail.append(forms);setupLiveDiff(detail);if(wasHidden||reveal){detail.scrollTop=0;scrollToCompare(detail);}else{if(dlg&&dlgSt!==null)dlg.scrollTop=dlgSt;if(ownSt!==null)detail.scrollTop=ownSt;}}
 function renderFreeCompare(reveal=false){if(tempLibrarySide){renderTempLibraryDetail(reveal);return;}const detail=document.querySelector('[data-compare]');if(!detail)return;const oldPrompt=byId('old').get(state.freeSelect.oldId),newPrompt=byId('new').get(state.freeSelect.newId);if(!oldPrompt||!newPrompt)return;const wasHidden=detail.classList.contains('pcm-hidden'),dlg=detail.closest('.pcm-dialog'),dlgSt=wasHidden?null:(dlg?dlg.scrollTop:0),ownSt=wasHidden?null:detail.scrollTop;detail._pcmDisposeHighlight?.();detail.replaceChildren();detail.classList.remove('pcm-hidden');const head=el('header','pcm-compare-head'),info=el('div'),close=btn('×','collapse','pcm-collapse');info.append(el('span','pcm-badge pcm-changed','自由选择'),el('h3','',oldPrompt.name));close.title='收起对比';head.append(info,el('h3','pcm-free-new-title',newPrompt.name),close);appendDiff(head);detail.append(head);const forms=el('div','pcm-version-forms');forms.append(versionEditor('old',oldPrompt),versionEditor('new',newPrompt));detail.append(forms);setupLiveDiff(detail);if(wasHidden||reveal){detail.scrollTop=0;scrollToCompare(detail);}else{if(dlg&&dlgSt!==null)dlg.scrollTop=dlgSt;if(ownSt!==null)detail.scrollTop=ownSt;}}
-function versionEditor(side,prompt){const wrap=el('section','pcm-version-editor');wrap.append(el('h4','',side==='old'?'旧版条目':'新版条目'));if(!prompt){wrap.append(el('div','pcm-missing',!state.freeSelect.enabled&&statusOf(state.activeId)==='uncertain'?'尚未确定此版本的对应条目':'此版本没有该条目'));return wrap;}const form=el('form','pcm-inline-form');form.dataset.side=side;form.dataset.id=prompt.identifier;form.append(field('姓名','name',prompt.name),selectField('身份','role',prompt.role||'system',[['system','系统'],['user','用户'],['assistant','AI 助手']]),selectField('触发器','trigger',triggerValue(prompt),triggerOptions),selectField('位置','injection_position',prompt.injection_position??0,[['0','相对'],['1','聊天中']]));const chat=el('div','pcm-inline-chat');chat.append(field('深度','injection_depth',prompt.injection_depth??4,'number'),field('顺序','injection_order',prompt.injection_order??100,'number'));chat.hidden=prompt.injection_position!==1;form.append(chat);const pos=form.querySelector('[name=injection_position]');pos.addEventListener('change',()=>{chat.hidden=pos.value!=='1';});const contentLabel=el('label','pcm-inline-content');contentLabel.append(el('span','', '正文'));const editWrap=el('div','pcm-editwrap'+(state.showDiff?' live':'')),backdrop=el('pre','pcm-diff-backdrop'),area=el('textarea');backdrop.setAttribute('aria-hidden','true');area.name='content';area.className='pcm-live-area';area.value=prompt.content||'';editWrap.append(backdrop,area);contentLabel.append(editWrap);form.append(contentLabel);const save=btn(singleSide?'保存':'保存'+(side==='old'?'旧版':'新版')+'条目','save-inline','pcm-primary',side);save.type='submit';form.append(save);const draft=inlineDrafts.get(prompt);if(draft)for(const control of form.elements)if(control.name&&draft[control.name]!==undefined)control.value=draft[control.name];chat.hidden=pos.value!=='1';const remember=()=>rememberInlineDraft(prompt,form,side);form.addEventListener('input',remember);form.addEventListener('change',remember);form.addEventListener('submit',saveInline);wrap.append(form);return wrap;}
+function versionEditor(side,prompt){const wrap=el('section','pcm-version-editor');wrap.append(el('h4','',side==='old'?'旧版条目':'新版条目'));if(!prompt){wrap.append(el('div','pcm-missing',!state.freeSelect.enabled&&statusOf(state.activeId)==='uncertain'?'尚未确定此版本的对应条目':'此版本没有该条目'));return wrap;}const form=el('form','pcm-inline-form');form.dataset.side=side;form.dataset.id=prompt.identifier;form.append(field('姓名','name',prompt.name),selectField('身份','role',prompt.role||'system',[['system','系统'],['user','用户'],['assistant','AI 助手']]),selectField('触发器','trigger',triggerValue(prompt),triggerOptions),selectField('位置','injection_position',prompt.injection_position??0,[['0','相对'],['1','聊天中']]));const chat=el('div','pcm-inline-chat');chat.append(field('深度','injection_depth',prompt.injection_depth??4,'number'),field('顺序','injection_order',prompt.injection_order??100,'number'));chat.hidden=prompt.injection_position!==1;form.append(chat);const pos=form.querySelector('[name=injection_position]');pos.addEventListener('change',()=>{chat.hidden=pos.value!=='1';});const contentLabel=el('label','pcm-inline-content');const caption=el('span','', '正文');contentLabel.append(caption);
+  if(entryTokens){const cell=el('span','pcm-detail-tokens');caption.append(cell);entryTokens.bind(cell,prompt,inlineDrafts.get(prompt));}
+  const editWrap=el('div','pcm-editwrap'+(state.showDiff?' live':'')),backdrop=el('pre','pcm-diff-backdrop'),area=el('textarea');backdrop.setAttribute('aria-hidden','true');area.name='content';area.className='pcm-live-area';area.value=prompt.content||'';editWrap.append(backdrop,area);contentLabel.append(editWrap);form.append(contentLabel);const save=btn(singleSide?'保存':'保存'+(side==='old'?'旧版':'新版')+'条目','save-inline','pcm-primary',side);save.type='submit';form.append(save);const draft=inlineDrafts.get(prompt);if(draft)for(const control of form.elements)if(control.name&&draft[control.name]!==undefined)control.value=draft[control.name];chat.hidden=pos.value!=='1';const remember=()=>rememberInlineDraft(prompt,form,side);form.addEventListener('input',remember);form.addEventListener('change',remember);form.addEventListener('submit',saveInline);wrap.append(form);return wrap;}
 /* 把内联表单写回数据模型并记一条撤回。 */
 function applyInlineForm(form){
   const side=form.dataset.side,draft=Object.fromEntries(new FormData(form)),prompt=byId(side).get(form.dataset.id);
@@ -1028,6 +1071,7 @@ function applyInlineForm(form){
     Object.assign(prompt,applyPromptDraft(prompt,draft));
     state.modified[side].add(prompt.identifier);state.dirty[side]=true;rebuildCache();
   }
+  entryTokens?.bind(form.querySelector('.pcm-detail-tokens'),prompt);
   return{side,id:prompt.identifier};
 }
 function saveInline(event){
@@ -1097,7 +1141,22 @@ async function exportPreset(side) {
   const button = document.querySelector('[data-action="export"][data-side="'+side+'"]');
   if (button) button.disabled = true;
   try {
-    const originalName = state[side+'Name'], snapshot = JSON.stringify(preset);
+    const originalName = state[side+'Name'], source = state.tavernSource[side], original = JSON.stringify(preset);
+    let snapshot = original;
+    if (hasPendingInlineDrafts(side)) {
+      const drafts = JSON.stringify(buildPresetDraftSnapshot(preset,inlineDrafts));
+      const choice = await choosePresetSave({parent:shell(),exporting:true});
+      if (!choice) return;
+      if (state[side]!==preset || state[side+'Name']!==originalName || state.tavernSource[side]!==source ||
+          JSON.stringify(preset)!==original || JSON.stringify(buildPresetDraftSnapshot(preset,inlineDrafts))!==drafts) {
+        pcmToast('预设或条目编辑已变化，请核对后重新导出。','info');return;
+      }
+      if (choice==='check') {
+        state.showDraftMarkers[side]=true;syncDraftControls();refreshDraftIndicators(side);void saveUiPrefs();return;
+      }
+      if (choice==='save') snapshot=drafts;
+      else if (choice!=='base') return;
+    }
     const name = (originalName || side+'-preset').replace(/\.json$/i, '')+'-已编辑.json';
     const result = await host.request('export-preset', {name, preset: JSON.parse(snapshot), tavernSource: state.tavernSource[side] || null});
     if (result?.status === 'cancelled') {pcmToast('已取消导出，编辑内容已保留', 'info'); return;}
@@ -1107,7 +1166,7 @@ async function exportPreset(side) {
       lineage.savedRevision++;
       if(state[side]&&getTextReplaceLineage(state[side])===lineage){
         // 导出等待期间也可能撤回；只有当前草稿仍等于已保存快照才可清除修改标记。
-        state.dirty[side]=state[side+'Name']!==originalName||JSON.stringify(state[side])!==snapshot;
+        state.dirty[side]=state[side+'Name']!==originalName||JSON.stringify(state[side])!==snapshot||hasPendingInlineDrafts(side);
         updateSummary(side);
       }
     }
@@ -1280,7 +1339,8 @@ function renderMultiDelete(side){
  const summary=document.querySelector('[data-summary="'+side+'"]');if(!summary)return;
  summary.querySelector('.pcm-multi-actions')?.remove();
  const count=state[side]?.prompts.filter(p=>state.multiSelect.selected[side].has(p.identifier)).length||0;
- if(state.multiSelect.enabled&&count){const clear=btn('清空','clear-selected','pcm-multi-clear',side);clear.title='清空本侧全部选择（含筛选隐藏条目），不删除条目';const actions=el('span','pcm-multi-actions');actions.append(clear);const action=btn('删除已选','delete-selected','pcm-multi-delete',side);action.title='删除已选 '+count+' 个条目（可整批撤回）';actions.append(action);summary.append(actions);}
+ summary.classList.toggle('pcm-summary-selected',!!(state.multiSelect.enabled&&count));
+ if(state.multiSelect.enabled&&count){const clear=btn('清空','clear-selected','pcm-multi-clear',side);clear.title='清空本侧全部选择（含筛选隐藏条目），不删除条目';const actions=el('span','pcm-multi-actions');actions.append(clear);const action=btn('删除','delete-selected','pcm-multi-delete',side);action.append(el('span','pcm-summary-extra','已选'));action.setAttribute('aria-label','删除已选');action.title='删除已选 '+count+' 个条目（可整批撤回）';actions.append(action);summary.append(actions);}
 }
 async function deleteSelectedPrompts(side){
  const preset=state[side];if(!preset||!state.multiSelect.enabled)return;
@@ -1553,6 +1613,16 @@ async function startApplication(){
   await loadUiPrefs();
   try{setEditorPreferences(await host.request('preset-editor-preferences'));}catch(error){console.warn('[preset-compare-migrator] editor preferences unavailable',error);}
   watchTavernPresetEvents();
+  host.on('preset-tokenizer-changed',()=>{
+    if(!entryTokens)return;
+    startEntryTokens();
+    refreshTokenTotal('old');refreshTokenTotal('new');
+    for(const cell of document.querySelectorAll('.pcm-entry-tokens,.pcm-detail-tokens')){
+      const data=cell.closest('.pcm-row,.pcm-inline-form')?.dataset;
+      const prompt=data&&byId(data.dragSide||data.side)?.get(data.dragId||data.id);
+      if(prompt)entryTokens.bind(cell,prompt,inlineDrafts.get(prompt));
+    }
+  });
   host.on('open',payload=>{try{const dialog=shell();openDialogSafe(dialog);if(payload?.personaQuick)showPersonaWorkbench();else if(payload?.editorQuick)showEditor(true);else if(payload?.apiQuick)showQuickView();else showToolbox();}catch(error){console.error('[preset-compare-migrator] init failed',error);pcmToastr.error(error.message,APP_TITLE+'启动失败');}});
   host.on('request-close',()=>void requestPanelClose());
   host.on('host-closed',()=>{const dialog=document.getElementById(APP_ID+'-dialog');if(!dialog)return;if(dialog.open)dialog.close();else destroyPanel(dialog);});

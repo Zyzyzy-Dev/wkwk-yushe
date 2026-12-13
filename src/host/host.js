@@ -164,6 +164,14 @@ async function handleRequest(method, payload) {
     tauri: Boolean(globalThis.__TAURITAVERN__),
     versionText: document.getElementById('version_display')?.textContent || document.getElementById('version_display_welcome')?.textContent || '',
   });
+  if (method === 'preset-entry-tokens') {
+    const {getTokenizerModel, countTokensOpenAIAsync} = await import('/scripts/tokenizers.js');
+    if (typeof countTokensOpenAIAsync !== 'function' || typeof payload?.content !== 'string' || typeof payload.role !== 'string') return null;
+    const model = getTokenizerModel();
+    // 酒馆异步接口已扣除消息尾部的固定开销。不要再手动扣减或同步请求。
+    const count = await countTokensOpenAIAsync({role: payload.role, content: payload.content});
+    return model === getTokenizerModel() && Number.isSafeInteger(count) && count >= 0 ? count : null;
+  }
   if (method === 'snapshot-share-download') {
     const bundle = payload?.bundle;
     const snapshots = readSnapshotShare(bundle);
@@ -2071,6 +2079,9 @@ class AppHost {
         if (!data || (data.apiId && data.apiId !== 'openai') || !data.name) return;
         this.sendEvent('preset-changed', { apiId: data.apiId || 'openai', name: String(data.name) });
       });
+      for (const event of [eventTypes.CHATCOMPLETION_MODEL_CHANGED, eventTypes.CHATCOMPLETION_SOURCE_CHANGED]) {
+        if (event) eventSource.on(event, () => this.sendEvent('preset-tokenizer-changed'));
+      }
       this.tavernEventsBound = true;
     } catch (error) {
       console.warn(`[${APP_ID}] SillyTavern preset event bridge unavailable`, error);

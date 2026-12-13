@@ -58,7 +58,8 @@ window.addEventListener('message', event => {
 
 async function request(method, payload) {
   // Only fixed labels, timing and numeric generation usage enter the log.
-  const finish = method === 'diagnostics-context' ? () => {} : diagnosticLog.begin(method);
+  // 列表滚动时的逐条计数不占用最近 20 条诊断记录。
+  const finish = method === 'diagnostics-context' || method === 'preset-entry-tokens' ? () => {} : diagnosticLog.begin(method);
   await connection;
   const id = ++requestId;
   // 多本世界书需要逐本保存与读回核验，不能沿用单次编辑操作的短超时。

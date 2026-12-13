@@ -3,8 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeEditorPreferences,initializeImportedGroups} from '../src/features/preset/editor-preferences.js';
 test('defaults preserve existing behavior; only boolean settings are accepted',()=>{
-  assert.deepEqual(normalizeEditorPreferences(),{collapseGroups:false,quickReply:false,floating:false,creatorMode:false,overwriteSameIdOnDrop:true});
-  assert.deepEqual(normalizeEditorPreferences({collapseGroups:true,quickReply:true,floating:'true',creatorMode:true},{floating:true,quickReply:0,unrelated:true}),{collapseGroups:true,quickReply:true,floating:true,creatorMode:true,overwriteSameIdOnDrop:true});
+  assert.deepEqual(normalizeEditorPreferences(),{collapseGroups:false,quickReply:false,floating:false,creatorMode:false,showEntryTokens:false,overwriteSameIdOnDrop:true});
+  assert.deepEqual(normalizeEditorPreferences({collapseGroups:true,quickReply:true,floating:'true',creatorMode:true},{floating:true,quickReply:0,unrelated:true}),{collapseGroups:true,quickReply:true,floating:true,creatorMode:true,showEntryTokens:false,overwriteSameIdOnDrop:true});
+  const tokens=normalizeEditorPreferences({creatorMode:true},{showEntryTokens:true});
+  assert.equal(normalizeEditorPreferences(tokens,{quickReply:true}).showEntryTokens,true);
+  assert.equal(normalizeEditorPreferences(tokens,{showEntryTokens:false}).showEntryTokens,false);
+  assert.equal(normalizeEditorPreferences({showEntryTokens:'true'}).showEntryTokens,false);
 });
 test('same-id drag preference survives unrelated patches and rejects non-boolean values',()=>{
   const disabled=normalizeEditorPreferences({}, {overwriteSameIdOnDrop:false});

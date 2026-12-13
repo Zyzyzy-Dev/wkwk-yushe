@@ -37,3 +37,14 @@
 .pcm-ng-switch.pcm-ng-mixed .pcm-ng-knob{left:5px}
 .pcm-ng-header .pcm-ng-button:focus-visible{outline:2px solid currentColor;outline-offset:1px}
 .pcm-ng-header .pcm-ng-button:disabled{opacity:.45;cursor:wait}
+.pcm-native-groups>.pcm-ng-header.pcm-ng-group-off{background:transparent}
+.pcm-ng-header.pcm-ng-group-off :is(.pcm-ng-title,.pcm-ng-chevron){opacity:.58}
+.pcm-ng-header.pcm-ng-group-off .pcm-ng-count{opacity:1}
+/* 柏宝箱快速刷新后会晚一帧初始化拖拽，提前保留 ST 1.18 手柄占用的内边距，避免长标题短暂换行。 */
+#completion_prompt_manager #completion_prompt_manager_list.pcm-native-groups.pcm-ng-reserve-handle:not(.bai-bai-toolkit-preset-drag-ready)>.completion_prompt_manager_prompt:has(>.drag-handle:not(.ui-sortable-handle)){padding-left:20px}
+/* TT 的拖拽手柄占独立一列。按行解析宿主变量，未提供时留空，保持三列。 */
+#completion_prompt_manager #completion_prompt_manager_list.pcm-native-groups.pcm-ng-tt-handle>li.completion_prompt_manager_prompt{grid-template-columns:var(--completion-prompt-manager-handle-column,) minmax(0,1fr) max-content max-content!important}
+/* 从 TT 初始化到拖拽就绪之间，宿主列宽会短暂归零。提前保留手柄位置。 */
+#completion_prompt_manager #completion_prompt_manager_list.pcm-native-groups.pcm-ng-tt-handle>li.completion_prompt_manager_prompt:has(>.drag-handle:not(.ui-sortable-handle)){--completion-prompt-manager-handle-column:28px}
+/* 快速刷新会先绘制无预览按钮的统计栏，保持 TT 标题的最小高度。 */
+#completion_prompt_manager .completion_prompt_manager_header:has(~ .pcm-native-groups.pcm-ng-tt-handle){min-height:32px}

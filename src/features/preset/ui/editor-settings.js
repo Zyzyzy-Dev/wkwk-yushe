@@ -1,33 +1,49 @@
 // 首页预设编辑设置：紧凑分区，滑动开关与快捷入口高亮按钮逐项保存，失败保留原状态。
 import {normalizeEditorPreferences} from '../editor-preferences.js';
 
-export function openEditorSettings({parent,host,onPreferences}) {
+export function openEditorSettings({parent,host,onPreferences,initial}) {
   if(parent.querySelector('.pcm-editor-settings'))return;
   const doc=parent.ownerDocument,previous=doc.activeElement;
   const modal=doc.createElement('dialog');modal.className='pcm-modal pcm-editor-settings';modal.setAttribute('aria-label','预设编辑设置');
   modal.innerHTML=`<div class="pcm-modal-box"><header><h2>预设编辑设置</h2><button type="button" class="menu_button" data-settings-close aria-label="关闭设置">×</button></header>
     <div class="pcm-editor-settings-options">
+      <div class="pcm-editor-setting">
+        <div class="pcm-editor-setting-row"><span id="pcm-tokens-label">显示条目 Token 数</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="false" aria-labelledby="pcm-tokens-label" aria-describedby="pcm-tokens-description" data-editor-preference="showEntryTokens"><span></span></button></div>
+        <small id="pcm-tokens-description">总数估算已启用、已注入的条目，含折叠组和草稿。酒馆分词器会读取这些条目及可见条目的角色与正文，不展开宏，不调用模型生成。</small>
+      </div>
       <div class="pcm-editor-setting"><div class="pcm-editor-setting-row"><span id="pcm-collapse-setting-label">导入预设时，预设分组默认折叠</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="false" aria-labelledby="pcm-collapse-setting-label" data-editor-preference="collapseGroups"><span></span></button></div></div>
       <div class="pcm-editor-setting"><div class="pcm-editor-setting-row"><span id="pcm-overwrite-setting-label">同 ID／同名覆盖</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="true" aria-labelledby="pcm-overwrite-setting-label" aria-describedby="pcm-overwrite-setting-description" data-editor-preference="overwriteSameIdOnDrop"><span></span></button></div><small id="pcm-overwrite-setting-description">跨预设拖入条目：开启时覆盖可靠同 ID 或两侧唯一且完全同名的条目；关闭时，遇到同 ID／同名创建编号副本。匹配有歧义时始终保留原条目。</small></div>
       <div class="pcm-editor-setting"><div>开启预设编辑快捷入口：</div><div class="pcm-editor-shortcuts"><button type="button" class="pcm-api-entry-toggle" aria-pressed="false" data-editor-preference="floating">悬浮球</button><button type="button" class="pcm-api-entry-toggle" aria-pressed="false" data-editor-preference="quickReply">快速回复</button></div></div>
       <div class="pcm-editor-setting"><div class="pcm-editor-setting-row"><span id="pcm-creator-setting-label">创作者模式</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="false" aria-labelledby="pcm-creator-setting-label" aria-describedby="pcm-creator-setting-description" data-editor-preference="creatorMode"><span></span></button></div><small id="pcm-creator-setting-description">开启后在预设条目正文中选中文字后会显示符号工具栏，可以快捷添加对应符号</small></div>
-    </div><p class="pcm-editor-settings-status" role="status">正在读取设置…</p></div>`;
+    </div><p class="pcm-editor-settings-status" role="status"></p></div>`;
   const status=modal.querySelector('[role=status]'),controls=[...modal.querySelectorAll('[data-editor-preference]')];
-  let preferences=normalizeEditorPreferences(),closed=false;
-  function render(busy=false){for(const button of controls){const value=preferences[button.dataset.editorPreference];button.disabled=busy;button.setAttribute(button.getAttribute('role')==='switch'?'aria-checked':'aria-pressed',String(value));}}
-  const finish=()=>{if(closed)return;closed=true;parent.removeEventListener('close',finish);modal.close();modal.remove();if(previous?.isConnected)previous.focus({preventScroll:true});};
+  let preferences=normalizeEditorPreferences(initial),closed=false,loading=true;
+  const pending=new Map();
+  const readHint=setTimeout(()=>{if(!closed&&loading)status.textContent='正在读取设置…';},400);
+  function render(button){
+    const key=button.dataset.editorPreference;
+    button.setAttribute(button.getAttribute('role')==='switch'?'aria-checked':'aria-pressed',String(pending.get(key)?.value??preferences[key]));
+    button.setAttribute('aria-disabled',String(loading));
+  }
+  const finish=()=>{if(closed)return;closed=true;clearTimeout(readHint);parent.removeEventListener('close',finish);modal.close();modal.remove();if(previous?.isConnected)previous.focus({preventScroll:true});};
   for(const button of controls)button.addEventListener('click',async()=>{
-    const key=button.dataset.editorPreference;render(true);status.textContent='正在保存…';
-    try{preferences=normalizeEditorPreferences(await host.request('preset-editor-preferences',{[key]:!preferences[key]}));onPreferences(preferences);if(!closed)status.textContent='';}
-    catch(error){if(!closed)status.textContent='保存失败：'+error.message;}
-    finally{if(!closed)render();}
+    if(loading||closed)return;
+    // 宿主按请求顺序保存。连续点击时只显示该项最后一次选择，其他按钮不失焦或变灰。
+    const key=button.dataset.editorPreference,change={value:!(pending.get(key)?.value??preferences[key])};
+    pending.set(key,change);render(button);status.textContent='';
+    try{
+      preferences=normalizeEditorPreferences(await host.request('preset-editor-preferences',{[key]:change.value}));
+      onPreferences(preferences);
+    }catch(error){if(!closed&&pending.get(key)===change)status.textContent='保存失败：'+error.message;}
+    finally{if(pending.get(key)===change){pending.delete(key);if(!closed)render(button);}}
   });
-  render(true);
+  controls.forEach(render);
   modal.querySelector('[data-settings-close]').addEventListener('click',finish);
   modal.addEventListener('click',event=>event.stopPropagation());
   modal.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();finish();}});
   modal.addEventListener('cancel',event=>{event.preventDefault();event.stopPropagation();finish();});
   modal.addEventListener('close',finish);parent.addEventListener('close',finish);parent.append(modal);modal.showModal();
-  void host.request('preset-editor-preferences').then(value=>{if(closed)return;preferences=normalizeEditorPreferences(value);onPreferences(preferences);render();status.textContent='';})
-    .catch(error=>{if(!closed)status.textContent='读取失败：'+error.message+'。请关闭后重试。';});
+  void host.request('preset-editor-preferences').then(value=>{if(closed)return;preferences=normalizeEditorPreferences(value);onPreferences(preferences);loading=false;controls.forEach(render);status.textContent='';})
+    .catch(error=>{if(!closed)status.textContent='读取失败：'+error.message+'。请关闭后重试。';})
+    .finally(()=>clearTimeout(readHint));
 }

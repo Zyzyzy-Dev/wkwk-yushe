@@ -3,6 +3,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyPromptDraft,isPendingPromptDraft,buildPresetDraftSnapshot} from '../src/features/preset/entry-drafts.js';
 
+test('textarea normalization alone keeps original line endings even when renaming',()=>{
+  const prompt={identifier:'a',content:'甲\r\n乙\r丙\n'};
+  const draft={content:'甲\n乙\n丙\n'};
+  assert.equal(isPendingPromptDraft(prompt,draft),false);
+  const saved=buildPresetDraftSnapshot({prompts:[prompt]},new WeakMap([[prompt,{...draft,name:'改名'}]]));
+  assert.deepEqual(saved.prompts,[{...prompt,name:'改名'}]);
+  assert.equal(applyPromptDraft(prompt,{content:'甲\n\n丙\n'}).content,'甲\n\n丙\n');
+});
+
 test('unchanged form defaults are not pending and do not materialize absent properties',()=>{
   const prompt={identifier:'a',name:'Entry',content:'Text'};
   const draft={name:'Entry',role:'system',content:'Text',trigger:'',injection_position:'0',injection_depth:'4',injection_order:'100'};
