@@ -2,6 +2,7 @@
 const svg = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${body}</svg>`;
 const star = svg('<path d="M12 2c1.2 6.3 3.7 8.8 10 10-6.3 1.2-8.8 3.7-10 10C10.8 15.7 8.3 13.2 2 12c6.3-1.2 8.8-3.7 10-10Z"/>');
 const arrow = svg('<path d="M5 12h14m-6-6 6 6-6 6"/>');
+const gear = svg('<path d="m9 3-.6 2.3-2 .9-2.2-.6-2 3.5 1.6 1.7v2.4l-1.6 1.7 2 3.5 2.2-.6 2 .9L9 21h4l.6-2.3 2-.9 2.2.6 2-3.5-1.6-1.7v-2.4l1.6-1.7-2-3.5-2.2.6-2-.9L13 3Z"/><circle cx="11" cy="12" r="3"/>');
 const notesCat = new URL('../assets/kitten-notes.webp', import.meta.url).href;
 const boxCat = new URL('../assets/kitten-box.webp', import.meta.url).href;
 const comingSoon = new URL('../assets/kitten-coming-soon.webp', import.meta.url).href;
@@ -25,7 +26,7 @@ export function createToolboxHome({ themeIcon, onCycleTheme }) {
         <span class="pcm-toolbox-card-copy"><strong>预设编辑</strong><small><span>预设对比 · 缝合 · 迁移</span><span>变量检查 · 预设正则缝合</span><span>世界书条目一键迁移到预设</span></small></span>
         <span class="pcm-home-card-go" aria-hidden="true">${arrow}</span>
       </button>
-      <button type="button" class="pcm-home-editor-settings" data-action="editor-settings" aria-label="预设编辑设置" title="预设编辑设置">${svg('<path d="m9 3-.6 2.3-2 .9-2.2-.6-2 3.5 1.6 1.7v2.4l-1.6 1.7 2 3.5 2.2-.6 2 .9L9 21h4l.6-2.3 2-.9 2.2.6 2-3.5-1.6-1.7v-2.4l1.6-1.7-2-3.5-2.2.6-2-.9L13 3Z"/><circle cx="11" cy="12" r="3"/>')}</button>
+      <button type="button" class="pcm-home-editor-settings" data-action="editor-settings" aria-label="预设编辑设置" title="预设编辑设置">${gear}</button>
       </div>
       <button type="button" class="pcm-toolbox-card pcm-snapshot-home-card" data-action="open-snapshots">
         <span class="pcm-toolbox-card-icon pcm-snapshot-home-icon" aria-hidden="true">${svg('<rect x="3" y="6" width="18" height="15" rx="3"/><path d="M8 6l2-3h4l2 3"/><circle cx="12" cy="13" r="4"/>')}</span>
@@ -37,11 +38,14 @@ export function createToolboxHome({ themeIcon, onCycleTheme }) {
         <span class="pcm-toolbox-card-copy"><strong>世界书工作台</strong><small><span>世界书对比 · 编辑 · 拖拽迁移</span><span>预设条目转换并插入世界书</span></small></span>
         <span class="pcm-home-card-go" aria-hidden="true">${arrow}</span>
       </button>
+      <div class="pcm-home-editor-row">
       <button type="button" class="pcm-toolbox-card" data-action="open-persona">
         <span class="pcm-toolbox-card-icon pcm-snapshot-home-icon" aria-hidden="true">${svg('<circle cx="10" cy="8" r="4"/><path d="M2 21v-2a8 8 0 0 1 11-7m1 9 2.8-.6 5.2-5.2-2.2-2.2-5.2 5.2Z"/>')}</span>
         <span class="pcm-toolbox-card-copy"><strong>人设工作台 <span class="pcm-home-test-label">测试</span></strong><small><span>对比用户人设 · 选段缝合</span><span>AI 生成与微调 · 另存新人设</span></small></span>
         <span class="pcm-home-card-go" aria-hidden="true">${arrow}</span>
       </button>
+      <button type="button" class="pcm-home-editor-settings" data-action="persona-settings" aria-label="人设工作台设置" title="人设工作台设置">${gear}</button>
+      </div>
       <button type="button" class="pcm-toolbox-card" data-action="open-api-manager">
         <span class="pcm-toolbox-card-icon pcm-snapshot-home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6v4m-6-13v3a6 6 0 0 0 6 6"/></svg></span>
         <span class="pcm-toolbox-card-copy"><strong>API 管理</strong><small><span>地址与密钥 · 模型独立切换</span><span>保存当前连接 · 快速回复命令</span></small></span>

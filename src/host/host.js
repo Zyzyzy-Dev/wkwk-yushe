@@ -151,7 +151,23 @@ async function listTavernPresets() {
   return [...candidates.entries()];
 }
 
-async function handleRequest(method, payload) {
+const PERSONA_ENTRY_KEY = 'preset_compare_persona_entry';
+async function handleRequest(method, payload, controller) {
+  if (method === 'persona-entry-preferences') return snapshotSerial(async () => {
+    const [{extension_settings}, script] = await Promise.all([import('/scripts/extensions.js'), import('/script.js')]);
+    const previous = extension_settings[PERSONA_ENTRY_KEY];
+    if (typeof payload?.showPersonaEntry === 'boolean' && payload.showPersonaEntry !== (previous !== false)) {
+      extension_settings[PERSONA_ENTRY_KEY] = payload.showPersonaEntry;
+      try { script.saveSettingsDebounced(); }
+      catch (error) {
+        if (previous === undefined) delete extension_settings[PERSONA_ENTRY_KEY];
+        else extension_settings[PERSONA_ENTRY_KEY] = previous;
+        throw error;
+      }
+      syncPersonaEntry(controller, payload.showPersonaEntry);
+    }
+    return {showPersonaEntry: extension_settings[PERSONA_ENTRY_KEY] !== false};
+  }, false);
   if (method === 'preset-editor-preferences') return snapshotSerial(async () => {
     const [{extension_settings},script]=await Promise.all([import('/scripts/extensions.js'),import('/script.js')]);
     const next=normalizeEditorPreferences(extension_settings[EDITOR_PREFERENCES_KEY],payload);
@@ -2044,7 +2060,7 @@ class AppHost {
     if (message.type === 'request') {
       const replyPort = this.port;
       try {
-        const value = await handleRequest(message.method, message.payload);
+        const value = await handleRequest(message.method, message.payload, this);
         replyPort?.postMessage({ type: 'result', id: message.id, ok: true, value });
       } catch (error) {
         console.error(`[${APP_ID}] host request failed`, message.method, error);
@@ -2268,9 +2284,11 @@ async function installApiEntries(controller, editor = false) {
   sync();
 }
 
-function installPersonaEntry(controller) {
+function syncPersonaEntry(controller, visible) {
+  const existing = document.getElementById(APP_ID + '-persona-button');
+  if (!visible) { existing?.remove(); return; }
   const anchor = document.getElementById('personas_backup');
-  if (!anchor || document.getElementById(APP_ID + '-persona-button')) return;
+  if (!anchor || existing) return;
   const button = document.createElement('button');
   button.type = 'button';
   button.id = APP_ID + '-persona-button';
@@ -2312,7 +2330,9 @@ export function installPresetCompareHost() {
   void installApiQuickCommand().catch(error => console.warn(`[${APP_ID}] API quick command unavailable`, error));
   void installSnapshotBindings(controller).catch(error => console.warn(`[${APP_ID}] snapshot bindings unavailable`, error));
   const installMenu = () => {
-    installPersonaEntry(controller);
+    void import('/scripts/extensions.js').then(({extension_settings}) => {
+      syncPersonaEntry(controller, extension_settings[PERSONA_ENTRY_KEY] !== false);
+    }).catch(error => console.warn(`[${APP_ID}] Persona entry unavailable`, error));
     if (addMenu(controller)) return;
     const observer = new MutationObserver(() => {
       if (addMenu(controller)) observer.disconnect();

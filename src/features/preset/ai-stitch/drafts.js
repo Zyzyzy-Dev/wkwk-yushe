@@ -40,6 +40,7 @@ export async function captureStitchDraft(session,name){
  const value={schemaVersion:1,id:session.draftName===name&&session.draftId||createIdentifier(),name,updatedAt:new Date().toISOString(),originalName:session.originalName,source:session.source??null,
   sources:sourcesOf(session.sources),selections:selectedSources(session.pickerState),manualDrafts:[...(session.manualDrafts??[''])],guidance:session.guidance||'',guidanceDraft:session.guidanceDraft??session.guidance??'',
   plan:session.plan?clone(session.plan):null,excluded:[...session.excluded],outputName:session.name,timeoutMinutes:session.timeoutMinutes??15,outputTokens:session.outputTokens??16384};
+ value.stream=session.stream===true;
  value.baselineDigest=await fingerprint(session.baseline);return value;
 }
 export async function restoreStitchDraft(record,session,{isCurrent=()=>true}={}){
@@ -55,6 +56,7 @@ export async function restoreStitchDraft(record,session,{isCurrent=()=>true}={})
  session.name=typeof record.outputName==='string'?record.outputName:session.name;
  if(Number.isInteger(record.timeoutMinutes)&&record.timeoutMinutes>=1&&record.timeoutMinutes<=60)session.timeoutMinutes=record.timeoutMinutes;
  if(Number.isInteger(record.outputTokens)&&record.outputTokens>=1024&&record.outputTokens<=131072)session.outputTokens=record.outputTokens;
+ session.stream=record.stream===true;
  if(plan){plan.sessionId=session.id;plan.revision=session.revision;session.plan=plan;session.status='preview';session.excluded=new Set(record.excluded.filter(id=>sources.some(s=>s.id===id)));}
  session.draftId=sameBaseline?record.id:null;session.draftName=record.name;
  return {planRestored,sameBaseline};

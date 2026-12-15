@@ -69,6 +69,25 @@ const stitchInput = () => ({
   prompt_order:[{character_id:100001,order:[{identifier:'a',enabled:true}]}]},
  sources:[{id:'s',name:'材料',content:'补充说明'}],
 });
+test('ST 1.19 缝合按选择分段接收，同一方案只发送一次，不影响人设请求',async()=>{
+ const plan={schemaVersion:2,sessionId:'s-session',revision:1,items:[]};
+ await runWithFixture(async({backend,calls})=>{
+  backend.version.pkgVersion='1.19.0';
+  for(const stream of [undefined,true]){
+   const result=await handleAiStitch('ai-stitch-generate',{id:'test-stream',input:stitchInput(),stream});
+   assert.deepEqual(result,plan);
+  }
+  await assert.rejects(handleAiStitch('persona-generate',{id:'persona-only',input:rawInput(),stream:true}));
+  assert.deepEqual(calls.filter(x=>x.url.endsWith('/generate')).map(x=>x.body.stream),[false,true,false]);
+ },body=>body.stream?new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(plan)}}]})+'\n\ndata: [DONE]\n\n')
+   :response({choices:[{message:{content:JSON.stringify(plan)}}]}));
+});
+test('酒馆包装网关超时后给出缝合提示，不重复生成',async()=>{
+ await runWithFixture(async({calls})=>{
+  await assert.rejects(handleAiStitch('ai-stitch-generate',{id:'timeout',input:stitchInput()}),e=>e.name==='AiGatewayTimeout'&&e.message.includes('流式接收'));
+  assert.equal(calls.filter(x=>x.url.endsWith('/generate')).length,1);
+ },()=>response({error:{message:'Gateway Timeout'},quota_error:false}));
+});
 for (const [method, makeInput] of [['persona-generate',rawInput],['ai-stitch-generate',stitchInput]]) {
  test(method + ' 区分酒馆转发的报错、空结果、截断、过滤及拒绝，单次失败不重发',async()=>{
   const secret = 'sk-private https://private.example/ 私密正文';

@@ -4,6 +4,16 @@ import assert from 'node:assert/strict';
 import {createStitchSession} from '../src/features/preset/ai-stitch/session.js';
 import {captureStitchDraft,restoreStitchDraft} from '../src/features/preset/ai-stitch/drafts.js';
 const baseline={prompts:[{identifier:'a',name:'前言',content:'参考'}],prompt_order:[{character_id:100001,order:[{identifier:'a',enabled:true}]}],custom_url:'PRIVATE_URL',api_key:'PRIVATE_KEY'};
+test('草稿记住流式接收选择，旧草稿恢复时默认关闭',async()=>{
+ const old=populated(),next=session();
+ old.stream=true;
+ const draft=await captureStitchDraft(old,'分段');
+ await restoreStitchDraft(draft,next);
+ assert.equal(next.stream,true);
+ delete draft.stream;
+ await restoreStitchDraft(draft,next);
+ assert.equal(next.stream,false);
+});
 const session=()=>createStitchSession({side:'old',name:'主.json',source:'主',baseline});
 function populated(){const s=session();s.sources=[{id:'s',kind:'manual',name:'材料',content:'正文',origin:'手动填写'}];s.manualDrafts=['未添加',''];s.guidance='指导';s.guidanceDraft='未添加指导';s.plan={schemaVersion:2,sessionId:s.id,revision:s.revision,items:[{sourceId:'s',mode:'direct',anchorId:'a',placement:'after',groupId:null,role:'system',reason:'归属',referenceIds:['a'],adaptation:'原样',adaptedContent:'正文'}]};s.status='preview';return s;}
 test('持久化白名单不保存连接、基线密钥、确认或运行事务',async()=>{const s=populated();s.overrides={key:'SECRET',url:'PRIVATE'};s.approvals.set('s','approved');s.pickerState={private:'PRIVATE'};const d=await captureStitchDraft(s,'草稿');const text=JSON.stringify(d);for(const forbidden of ['SECRET','PRIVATE','approved','pickerState','saveId','approvals','task'])assert(!text.includes(forbidden));assert.equal(d.sources[0].content,'正文');assert.deepEqual(d.manualDrafts,['未添加','']);assert.equal(d.guidanceDraft,'未添加指导');});

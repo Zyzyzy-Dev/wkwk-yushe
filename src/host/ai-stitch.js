@@ -137,13 +137,20 @@ export async function handleAiStitch(method,payload={}){
    const messages=persona?personaDraftMessages(input):[{role:'system',content:STITCH_INSTRUCTIONS},{role:'user',content:JSON.stringify(stitchContext(input))}];
    const body=requestBody(config,messages,payload.overrides,e.lib);
    const outputTokens=payload.outputTokens??(persona?8192:16384);if(!Number.isInteger(outputTokens)||outputTokens<1024||outputTokens>131072)throw Error('输出上限必须为1024–131072之间的整数tokens');body.max_tokens=outputTokens;
+   body.stream=!persona && payload.stream===true;
    const response=await fetch('/api/backends/chat-completions/generate',{
     method:'POST',headers:e.script.getRequestHeaders(),body:JSON.stringify(body),signal:controller.signal,
    });
-   const text=await readGenerationText(response,outputTokens);
+   const text=await readGenerationText(response,outputTokens,body.stream);
    if(controller.signal.aborted)throw Error('已取消生成');
    return persona?assemblePersonaCandidate(input,parsePersonaDraftResponse(text)):parseStitchResponse(text,2);
-  }catch(error){if(controller.signal.aborted)throw Error(stitchAbortMessage(controller.signal));throw error;}
+  }catch(error){
+   if(controller.signal.aborted)throw Object.assign(Error(stitchAbortMessage(controller.signal)),{name:controller.signal.reason?.name||'AbortError'});
+   if(!persona && payload.stream!==true && ['AiGatewayTimeout','AiBadGateway','AiConnection'].includes(error.name)){
+    error.message+=' 长时间等待后失败时，可在「生成选项」开启「流式接收」后再试。';
+   }
+   throw error;
+  }
   finally{deadline.dispose();tasks.delete(payload.id);}
  }
  throw Error('未知AI缝合请求');

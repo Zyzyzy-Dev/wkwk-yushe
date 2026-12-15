@@ -1,4 +1,5 @@
 // 人设与预设缝合共用的生成响应处理。只传出正文或固定提示，避免转发服务商错误中的密钥、地址和输入材料。
+import {readStitchStream} from './stitch-stream.js';
 const failures = {
   AiAuth: '接口认证失败，请核对所选连接的密钥。',
   AiAccess: '接口拒绝访问，请检查账号和模型的使用权限。',
@@ -8,6 +9,9 @@ const failures = {
   AiRequest: '接口未接受生成请求，请核对模型和请求参数。',
   AiNotFound: '找不到接口或模型，请核对连接地址和模型名称。',
   AiConnection: '生成服务连接失败或暂时不可用，请检查连接或稍后重试。',
+  AiGatewayTimeout: '酒馆或上游服务返回超时。单独调长盒子的等待时间可能无效。',
+  AiBadGateway: '酒馆或网关未能取得有效回复，请查看酒馆后台的本次请求记录。',
+  AiStreamInterrupted: '流式回复中途断开，未采用未完成的方案。请检查连接或关闭流式接收后再试。',
   AiProvider: '生成接口返回了错误，具体原因请查看酒馆后台的本次请求记录。',
   AiLength: '模型报告已达到长度限制，输出被截断。可在模型允许的范围内提高输出上限，或缩短本次生成内容。',
   AiFilter: '接口明确提示内容被过滤，本次未生成可用方案。',
@@ -32,7 +36,9 @@ function providerFailure(data, status) {
   if (matches(/^(too many requests|rate_limit_exceeded|rate_limit_error|429)$/)) return 'AiRate';
   if (matches(/^(model_not_found|not found|404)$/)) return 'AiNotFound';
   if (matches(/^(bad request|invalid_request_error|400|413|payload too large|422)$/)) return 'AiRequest';
-  if (matches(/^(5\d\d|408|request timeout|bad gateway|internal server error|service unavailable|gateway timeout|econnrefused|enotfound|etimedout)$/)) return 'AiConnection';
+  if (matches(/^(408|504|524|request timeout|gateway time[- ]?out|a timeout occurred|etimedout)$/)) return 'AiGatewayTimeout';
+  if (matches(/^(502|bad gateway)$/)) return 'AiBadGateway';
+  if (matches(/^(5\d\d|internal server error|service unavailable|econnrefused|enotfound)$/)) return 'AiConnection';
   return 'AiProvider';
 }
 
@@ -44,7 +50,7 @@ function textParts(content) {
     .map(part => part.text).join('');
 }
 
-export async function readGenerationText(response, limit) {
+export async function readGenerationText(response, limit, stream = false) {
   let data;
   function fail(name) {
     const used = data?.usage?.completion_tokens ?? data?.usage?.output_tokens ?? data?.usageMetadata?.candidatesTokenCount;
@@ -58,12 +64,16 @@ export async function readGenerationText(response, limit) {
     if (name === 'AiLength') error.message += ' 本次设置上限 ' + limit + ' tokens。';
     throw error;
   }
-  const raw = await response.text();
-  if (raw.trim()) {
-    try {
-      data = JSON.parse(raw);
-    } catch {
-      if (response.ok) fail('AiFormat');
+  if (stream && response.ok && response.body) {
+    data = await readStitchStream(response, fail, textParts);
+  } else {
+    const raw = await response.text();
+    if (raw.trim()) {
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        if (response.ok) fail('AiFormat');
+      }
     }
   }
   const code = data?.code;

@@ -4,6 +4,7 @@ const OPERATIONS = Object.freeze({
   'persona-list':'读取用户人设', 'persona-save':'保存用户人设', 'persona-generate':'生成人设候选稿',
   'persona-character-list':'读取角色卡列表', 'persona-character-material':'读取人设生成材料',
   'persona-api-profiles':'读取人设工作台 API 方案',
+  'persona-entry-preferences':'人设工作台入口设置',
   'list-worldbooks':'读取世界书列表', 'read-worldbook':'读取世界书',
   'workbench-read-worldbook':'工作台读取世界书', 'workbench-save-worldbook':'工作台保存世界书',
   'ai-stitch-connections':'读取缝合连接列表', 'ai-stitch-connection':'读取缝合连接', 'ai-stitch-models':'拉取缝合模型',
@@ -27,6 +28,7 @@ const ERRORS = Object.freeze({
   AiAuth:'接口认证失败',AiAccess:'接口权限不足',AiQuota:'额度不足',AiRate:'请求受限',
   AiContext:'上下文过长',AiRequest:'请求参数或模型异常',AiNotFound:'接口或模型不存在',
   AiConnection:'生成服务不可用',AiProvider:'生成接口报错',AiLength:'达到长度限制',
+  AiGatewayTimeout:'酒馆或上游超时',AiBadGateway:'酒馆或网关响应异常',AiStreamInterrupted:'流式回复中断',
   AiFilter:'内容被过滤',AiRefusal:'模型拒绝生成',AiEmpty:'无可用正文',AiFormat:'返回格式不兼容',
 });
 function validUsage(operation, tokens) {
