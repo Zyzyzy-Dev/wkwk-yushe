@@ -4,6 +4,7 @@ import { installNativeGroups } from './native-groups.js';
 import { handleAiStitch } from './ai-stitch.js';
 import { handlePersonaRequest } from './persona-workbench.js';
 import { exportPresetFile } from './preset-export.js';
+import {presetCreateIO, saveImportedPreset} from './preset-create.js';
 import {downloadJsonFile} from './json-download.js';
 import {buildSnapshotShare, readSnapshotShare, makeImportedSnapshots, MAX_SNAPSHOT_SHARE_COUNT} from '../features/snapshot/snapshot-share.js';
 import {previewSnapshotShare, shareBookIndex, shareBookChecks, assertNoShareConflicts, assertSharedSwitches, sharePresetIndexes, sharePresetChecks} from './snapshot-share-checks.js';
@@ -236,6 +237,17 @@ async function handleRequest(method, payload, controller) {
     return clone(data);
   }
   if (method === 'list-presets') return listTavernPresets();
+  if (method === 'create-preset' || method === 'verify-created-preset') return snapshotSerial(async () => {
+    let io;
+    try {
+      const [manager,script]=await Promise.all([getPresetManager(),import('/script.js')]);
+      io=presetCreateIO(manager,(url,body)=>readSnapshotPersistence({script},url,body,{timeoutMs:20000}));
+    } catch(error) {
+      error.name='PresetNotWritten';
+      throw error;
+    }
+    return saveImportedPreset(io,payload,method==='verify-created-preset');
+  },false);
   if (method === 'read-preset') {
     const manager = await getPresetManager();
     return clone(readPresetByName(manager, String(payload?.name || '')));

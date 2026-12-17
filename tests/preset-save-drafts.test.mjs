@@ -23,6 +23,7 @@ function harness() {
   const response = new Promise((resolve, reject) => { resolveRequest = resolve; rejectRequest = reject; });
   const inlineDrafts = new WeakMap(), requests = [], applied = [], notices = [], errors = [], confirmations = [], markerRefreshes = [];
   let controlSyncs=0, prefSaves=0;
+  const names=[];
   const dependencies = {
     state, inlineDrafts, clone: structuredClone, prepareEditorPreset,isPendingPromptDraft,buildPresetDraftSnapshot,
     host: {request: (type, payload) => { requests.push({type, payload}); return response; }},
@@ -30,10 +31,12 @@ function harness() {
     console: {error: (...args) => errors.push(args)},
     rebuildCache: () => { rebuilds++; }, renderAll: () => { renders++; }, recordApply: args => applied.push(args),
     shell:()=>({}),choosePresetSave:options=>new Promise(resolve=>confirmations.push({options,resolve})),
+    pcmShowModal:(message,options)=>new Promise(resolve=>names.push({message,options,resolve})),renderList:()=>{renders++;},
     syncDraftControls:()=>{controlSyncs++;},refreshDraftIndicators:side=>markerRefreshes.push(side),saveUiPrefs:async()=>{prefSaves++;},
   };
   const save = new Function(...Object.keys(dependencies), saveCode + '\nconst originalApply=applyTavernPreset; applyTavernPreset=(...args)=>{recordApply(args);return originalApply(...args);};return saveSideToTavern;')(...Object.values(dependencies));
   return {state, inlineDrafts, save, requests, applied, notices, errors, confirmations,markerRefreshes,
+    names,answer:async value=>{names.at(-1).resolve(value);await Promise.resolve();},
     confirm:async choice=>{assert.ok(confirmations.length,'待确认窗口存在');confirmations.at(-1).resolve(choice);await Promise.resolve();},
     resolve: resolveRequest, reject: rejectRequest, calls: () => ({rebuilds, renders}),markerCalls:()=>({controlSyncs,prefSaves})};
 }
@@ -284,7 +287,52 @@ for(const change of ['draft','model','preset','source'])test('confirmation canno
   assert.deepEqual(latest,before);assert.equal(env.inlineDrafts.get(prompt),latestDraft);assert.equal(env.notices.at(-1).kind,'info');
 });
 
-test('local file saves continue to direct users to export without a confirmation or host write',async()=>{
-  const env=harness();env.state.tavernSource.new=null;env.inlineDrafts.set(env.state.new.prompts[0],{content:'pending'});
-  await env.save('new');assert.equal(env.requests.length,0);assert.equal(env.confirmations.length,0);assert.match(env.notices[0].message,/导出/);
+for(const side of ['old','new'])test('本地文件'+side+'栏可不经修改或修改后命名保存，后续更新同一酒馆预设',async()=>{
+  const env=harness(),other=side==='new'?'old':'new',original=structuredClone(env.state[side]);
+  env.state.tavernSource[side]=null;
+  const first=env.save(side);await env.save(side);
+  assert.equal(env.names.length,1);assert.equal(env.names[0].options.defaultValue,side);
+  assert.equal(env.requests.length,0);
+  await env.answer('  我的小预设.JSON ');
+  assert.deepEqual(env.requests,[{type:'create-preset',payload:{name:'我的小预设',preset:original}}]);
+  env.resolve(env.requests[0].payload);await first;
+  assert.equal(env.state.tavernSource[side],'我的小预设');assert.equal(env.state[side+'Name'],'我的小预设.json');
+  assert.equal(env.state.dirty[side],false);assert.equal(env.state.tavernSource[other],other);
+  const next=env.save(side);assert.equal(env.names.length,1);assert.equal(env.requests[1].type,'save-preset');
+  assert.equal(env.requests[1].payload.name,'我的小预设');await next;
+});
+test('本地命名为空、取消或命名时切换预设均不写入',async()=>{
+  const env=harness();env.state.tavernSource.old=null;
+  const first=env.save('old');await env.answer('  ');assert.match(env.names.at(-1).message,/不能为空/);
+  await env.answer(null);await first;assert.equal(env.state.tavernSource.old,null);
+  const second=env.save('old');env.state.old=preset('换入的版本');await env.answer('新预设');await second;
+  assert.equal(env.requests.length,0);assert.equal(env.state.old.prompts[0].content,'换入的版本');
+});
+test('本地文件选择含草稿保存后取消命名保留草稿，确认才写入',async()=>{
+  const env=harness(),entry=env.state.new.prompts[0];env.state.tavernSource.new=null;
+  env.inlineDrafts.set(entry,{content:'待提交草稿'});
+  const first=env.save('new');await env.confirm('save');await env.answer(null);await first;
+  assert.equal(env.requests.length,0);assert.equal(env.inlineDrafts.get(entry).content,'待提交草稿');
+  const second=env.save('new');await env.confirm('save');await env.answer('导入稿');
+  assert.equal(env.requests[0].payload.preset.prompts[0].content,'待提交草稿');
+  env.resolve(env.requests[0].payload);await second;assert.equal(env.state.new.prompts[0].content,'待提交草稿');
+});
+test('本地保存过程中新增的编辑保留且绑定正确，换入另一文件不绑定',async()=>{
+  for(const replace of [true,false]){
+    const env=harness();env.state.tavernSource.new=null;
+    const pending=env.save('new');await env.answer('先前的文件');
+    if(replace)env.state.new=preset('换入');
+    else env.state.new.prompts[0].content='又修改了';
+    env.resolve(env.requests[0].payload);await pending;
+    assert.equal(env.state.new.prompts[0].content,replace?'换入':'又修改了');
+    assert.equal(env.state.tavernSource.new,replace?null:'先前的文件');assert.equal(env.applied.length,0);
+  }
+});
+test('保存结果不明时下一次点击只核对原版本，不重复创建',async()=>{
+  const env=harness();env.state.tavernSource.new=null;
+  const first=env.save('new');await env.answer('核对');env.reject(Error('网络中断'));await first;
+  assert.equal(env.state.tavernSource.new,null);assert.equal(env.state.dirty.new,true);
+  env.state.new.prompts[0].content='新编辑';await env.save('new');
+  assert.deepEqual(env.requests.map(r=>r.type),['create-preset','verify-created-preset']);
+  assert.deepEqual(env.requests[1].payload,env.requests[0].payload);assert.equal(env.names.length,1);
 });

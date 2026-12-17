@@ -1,6 +1,7 @@
 // 预设更新编辑器 · 问题信息白名单：仅保存有限操作状态与版本，不收集业务正文或异常原文。
 const OPERATIONS = Object.freeze({
   'export-preset':'导出预设', 'list-presets':'读取预设列表', 'read-preset':'读取预设', 'save-preset':'保存预设',
+  'create-preset':'新建酒馆预设', 'verify-created-preset':'核对新建预设',
   'persona-list':'读取用户人设', 'persona-save':'保存用户人设', 'persona-generate':'生成人设候选稿',
   'persona-character-list':'读取角色卡列表', 'persona-character-material':'读取人设生成材料',
   'persona-api-profiles':'读取人设工作台 API 方案',

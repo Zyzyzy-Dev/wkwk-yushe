@@ -1,8 +1,8 @@
 // 独立请求和只新建保存边界；模拟 I/O，断言实际适配器的行为。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyStitchOverrides, buildIndependentRequest, createOnlyStore } from '../src/host/ai-stitch-transport.js';
-import {registerCreatedPreset} from '../src/host/ai-stitch-transport.js';
+import { applyStitchOverrides, buildIndependentRequest } from '../src/host/ai-stitch-transport.js';
+import {createOnlyStore, registerCreatedPreset} from '../src/host/preset-create.js';
 test('新建缓存注册后可按原生名称索引读取，原项目不变',()=>{const original={prompts:[]},fresh={prompts:[{content:'新'}]},presets=[original],names={'主':0};registerCreatedPreset(presets,names,'新',fresh);assert.equal(names['新'],1);assert.deepEqual(presets[1],fresh);assert.equal(presets[0],original);});
 test('写入前冲突有可安全修改名称的错误类型',async()=>{const store=createOnlyStore({read:async()=>[['same',{}]],write:()=>assert.fail(),sync:()=>{}});await assert.rejects(store.create({id:'j',name:'same',originalName:'main',preset:{}}),{name:'StitchNotWritten'});});
 test('独立方案使用指定 secret_id，消息不继承聊天，配置不变', () => {
@@ -67,4 +67,13 @@ test('新建成功后只保留一份预设副本，重复提交与核验返回�
  const first=await store.create({id:'j',name:'n',originalName:'m',preset});assert.deepEqual(first,{name:'n',preset});
  const again=await store.create({id:'j',name:'n',originalName:'m',preset});assert.deepEqual(again,first);assert.notEqual(again.preset,first.preset);
  assert.deepEqual(await store.verify('j'),first);
+});
+test('TT 缝合保存后重复提交保留核验过的命名，不再次写盘',async()=>{
+ const input={id:'task',name:'新方案',originalName:'主预设',preset:{name:'主预设',prompts:[]}};
+ let disk=[],writes=0;
+ const store=createOnlyStore({tauri:true,read:async()=>disk,write:async(n,p)=>{writes++;disk=[[n,{...p,name:n}]];},sync:()=>{}});
+ const result=await store.create(input);
+ assert.equal(result.preset.name,'新方案');assert.equal(input.preset.name,'主预设');
+ assert.deepEqual(await store.create(input),result);assert.deepEqual(await store.verify(input.id),result);
+ assert.equal(writes,1);
 });

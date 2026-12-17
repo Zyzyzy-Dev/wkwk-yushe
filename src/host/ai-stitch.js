@@ -4,7 +4,8 @@ import {clone,createIdentifier} from '../features/preset/core.js';
 import {libraryFingerprint} from '../shared/library-folders.js';
 import {createStitchDeadline,stitchAbortMessage} from '../features/preset/ai-stitch/timeout.js';
 import {makeStitchInput,stitchContext,STITCH_INSTRUCTIONS,parseStitchResponse,assembleStitch} from '../features/preset/ai-stitch/core.js';
-import {applyStitchOverrides,buildIndependentRequest,createOnlyStore,NO_CUSTOM_SECRET,registerCreatedPreset} from './ai-stitch-transport.js';
+import {applyStitchOverrides,buildIndependentRequest,NO_CUSTOM_SECRET} from './ai-stitch-transport.js';
+import {createOnlyStore,presetCreateIO} from './preset-create.js';
 import {makePersonaDraftInput,personaDraftMessages,parsePersonaDraftResponse,assemblePersonaCandidate} from '../features/persona/draft.js';
 import {readGenerationText} from './generation-response.js';
 const tasks=new Map(),profileVersions=new Map(),personaProfileVersions=new Map();let store;
@@ -87,17 +88,12 @@ function requestBody(config,messages,overrides,lib){
  const parseYaml=text=>lib.yaml.parse(text);
  return applyStitchOverrides(buildIndependentRequest(config,messages,parseYaml),overrides,parseYaml,config.savedPersonaProfile);
 }
-async function disk(e){const data=await json('/api/settings/get',{},e.script);if(!Array.isArray(data.openai_setting_names)||!Array.isArray(data.openai_settings)||data.openai_setting_names.length!==data.openai_settings.length)throw Error('宿主预设读盘接口格式未验证');return data.openai_setting_names.map((n,i)=>[n,typeof data.openai_settings[i]==='string'?JSON.parse(data.openai_settings[i]):data.openai_settings[i]]);}
 async function persistence(e){
  if(store)return store;
  const {getPresetManager}=await import('/scripts/preset-manager.js'),manager=getPresetManager('openai');
  if(!manager)throw Error('宿主没有预设管理接口');
- store=createOnlyStore({read:()=>disk(e),write:async(name,preset)=>{const result=await json('/api/presets/save',{name,preset,apiId:'openai'},e.script);if(result.name!==name)throw Error('服务端改变了保存名称');},sync:(name,preset)=>{
-  const select=document.querySelector('#settings_preset_openai');if(!select)throw Error('无法同步原生预设列表');
-  const selected=select.value,{presets,preset_names}=manager.getPresetList();
-  const index=registerCreatedPreset(presets,preset_names,name,preset);
-  if(![...select.options].some(o=>o.textContent===name))select.add(new Option(name,String(index),false,false));select.value=selected;
- }});return store;
+ store=createOnlyStore(presetCreateIO(manager,(url,body)=>json(url,body,e.script)));
+ return store;
 }
 export async function handleAiStitch(method,payload={}){
  if(method==='ai-stitch-cancel'||method==='persona-cancel'){tasks.get(payload.id)?.abort();return true;}

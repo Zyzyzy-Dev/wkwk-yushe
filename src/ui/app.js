@@ -410,7 +410,7 @@ function onHostEnvironment(listener){hostEnvironmentListeners.add(listener);list
    用一个内嵌 dialog + 显示层 input 伪同步：Promise 化，调用点改 async/await。 */
 let pcmModal=null;
 function pcmModalBase(){if(pcmModal&&pcmModal.isConnected)return pcmModal;const d=el('dialog','pcm-modal');d.id=APP_ID+'-modal';const box=el('div','pcm-modal-box');box.append(el('div','pcm-modal-msg'));const row=el('div','pcm-modal-row');row.append(btn('确定','modal-ok','menu_button pcm-primary'),btn('取消','modal-cancel',''));box.append(row);d.append(box);document.getElementById(APP_ID+'-dialog')?.append(d)??document.body.append(d);pcmModal=d;return d;}
-function pcmShowModal(message,{withInput=false,defaultValue='',okText='确定',cancel=true}={}){const d=pcmModalBase();d.querySelector('.pcm-modal-msg').textContent=message;const row=d.querySelector('.pcm-modal-row');let input=d.querySelector('.pcm-modal-input');if(withInput){if(!input){input=el('input','pcm-modal-input');row.before(input);}input.value=defaultValue;}else if(input)input.remove();d.querySelector('[data-action=modal-ok]').textContent=okText;const cancelBtn=d.querySelector('[data-action=modal-cancel]');cancelBtn.hidden=!cancel;return new Promise(resolve=>{let settled=false;const done=v=>{if(settled)return;settled=true;d.close();d.remove();if(pcmModal===d)pcmModal=null;resolve(v);};const onKey=e=>{if(e.key==='Escape'){e.stopPropagation();done(null);}};const onClick=e=>{const t=e.target.closest?.('button');if(!t)return;if(t.dataset.action==='modal-ok')done(withInput?input.value:true);else if(t.dataset.action==='modal-cancel')done(null);};d.addEventListener('close',()=>{d.removeEventListener('click',onClick,true);d.removeEventListener('keydown',onKey,true);done(undefined);},{once:true});d.addEventListener('click',onClick,true);d.addEventListener('keydown',onKey,true);if(typeof d.showModal==='function')d.showModal();else d.setAttribute('open','');});}
+function pcmShowModal(message,{withInput=false,defaultValue='',okText='确定',cancel=true,inputLabel=''}={}){const d=pcmModalBase();d.querySelector('.pcm-modal-msg').textContent=message;const row=d.querySelector('.pcm-modal-row');let input=d.querySelector('.pcm-modal-input');if(withInput){if(!input){input=el('input','pcm-modal-input');row.before(input);}input.value=defaultValue;if(inputLabel)input.setAttribute('aria-label',inputLabel);}else if(input)input.remove();d.querySelector('[data-action=modal-ok]').textContent=okText;const cancelBtn=d.querySelector('[data-action=modal-cancel]');cancelBtn.hidden=!cancel;return new Promise(resolve=>{let settled=false;const done=v=>{if(settled)return;settled=true;d.close();d.remove();if(pcmModal===d)pcmModal=null;resolve(v);};const onKey=e=>{if(inputLabel&&e.target===input&&e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();e.stopPropagation();done(input.value);return;}if(e.key==='Escape'){e.stopPropagation();done(null);}};const onClick=e=>{const t=e.target.closest?.('button');if(!t)return;if(t.dataset.action==='modal-ok')done(withInput?input.value:true);else if(t.dataset.action==='modal-cancel')done(null);};d.addEventListener('close',()=>{d.removeEventListener('click',onClick,true);d.removeEventListener('keydown',onKey,true);done(undefined);},{once:true});d.addEventListener('click',onClick,true);d.addEventListener('keydown',onKey,true);if(typeof d.showModal==='function')d.showModal();else d.setAttribute('open','');if(inputLabel)input.select();});}
 async function pcmConfirm(message){return (await pcmShowModal(message))===true;}
 async function pcmPrompt(message,value=''){const r=await pcmShowModal(message,{withInput:true,defaultValue:value});return r==null?null:String(r);}
 host.on('environment',applyHostEnvironment);
@@ -920,44 +920,89 @@ function hideCompare(){document.querySelector('.pcm-app')?.classList.remove('pcm
 function valueText(value){if(value===undefined)return'此版本没有该条目';return typeof value==='string'?value:JSON.stringify(value,null,2);}
 /* 混合粒度 diff：先做行级比对，再把相邻「删除块+新增块」配对成行对。英文等空格分词语言按完整单词与标点比较，避免把一个单词拆成零散字母；中日韩无空格文字仍逐字比较，保留精确高亮。公共前后缀裁剪 + Myers O(ND)，多重阈值保护防超长文本在手机端内存膨胀，超限自动退化为整段标记。 */
 function appendDiff(head){const tog=el('label','pcm-free-select pcm-diff-toggle'),cb=el('input');cb.type='checkbox';cb.checked=state.showDiff;cb.dataset.toggleDiff='';tog.append(cb,el('span','','正文差异'));head.append(tog);}
-/* 保存回酒馆预设本体：iframe 只把纯数据发给宿主桥；宿主模块调用 preset-manager.savePreset，
-   再把酒馆内存中的最新预设克隆返回。仅对「酒馆预设」载入的一侧有效；本地文件仍需导出。 */
-function applyTavernPreset(side,name,fresh){if(!fresh)return false;state[side]=prepareEditorPreset(clone(fresh));state[side+'Name']=name+'.json';state.dirty[side]=false;state.modified[side].clear();state.dragged[side].clear();rebuildCache();renderAll();return true;}
-const savingPresetSides=new Set(),savingPresetNames=new Set();
+// 从酒馆载入的预设原地保存。本地文件首次保存需命名，核验成功后才绑定到这一栏。
+function applyTavernPreset(side,name,fresh){if(!fresh)return false;state[side]=prepareEditorPreset(clone(fresh));state.tavernSource[side]=name;state[side+'Name']=name+'.json';state.dirty[side]=false;state.modified[side].clear();state.dragged[side].clear();rebuildCache();renderAll();return true;}
+const savingPresetSides=new Set(),savingPresetNames=new Set(),unverifiedImports=new WeakMap();
 function isSideSavePending(side){return savingPresetSides.has(side);}
 function hasPendingInlineDrafts(side){return (state[side]?.prompts||[]).some(prompt=>isPendingPromptDraft(prompt,inlineDrafts.get(prompt)));}
 async function saveSideToTavern(side){
-  const name=state.tavernSource[side],preset=state[side];
+  const source=state.tavernSource[side],preset=state[side];
   if(!preset){pcmToast('请先导入'+(side==='old'?'旧版':'新版')+'预设','warning');return;}
-  if(!name){pcmToast('该预设来自本地文件，无法原地写回，请用「导出」保存','warning');return;}
-  if(savingPresetSides.has(side)||savingPresetNames.has(name)){pcmToast('该预设正在保存，请等待本次保存完成。','info');return;}
-  const pendingDrafts=hasPendingInlineDrafts(side);
-  const snapshot=JSON.stringify(preset),draftSnapshot=JSON.stringify(buildPresetDraftSnapshot(preset,inlineDrafts));
-  savingPresetSides.add(side);savingPresetNames.add(name);
+  if(savingPresetSides.has(side)||savingPresetNames.has(source)){pcmToast('该预设正在保存，请等待本次保存完成。','info');return;}
+  const previous=!source&&unverifiedImports.get(preset);
+  const snapshot=previous?previous.snapshot:JSON.stringify(preset);
+  const draftSnapshot=previous?previous.draftSnapshot:JSON.stringify(buildPresetDraftSnapshot(preset,inlineDrafts));
+  const isCurrent=()=>state[side]===preset&&state.tavernSource[side]===source
+    &&JSON.stringify(preset)===snapshot&&JSON.stringify(buildPresetDraftSnapshot(preset,inlineDrafts))===draftSnapshot;
+  const changed=()=>pcmToast('预设或条目编辑已变化，本次未保存。请核对后重新点击保存。','info');
+  savingPresetSides.add(side);
+  let name=source,fresh;
+  if(source)savingPresetNames.add(source);
   try{
-    if(pendingDrafts){
+    if(!previous&&hasPendingInlineDrafts(side)){
       const choice=await choosePresetSave({parent:shell()});
       if(!choice)return;
-      if(state[side]!==preset||state.tavernSource[side]!==name
-         ||JSON.stringify(preset)!==snapshot
-         ||JSON.stringify(buildPresetDraftSnapshot(preset,inlineDrafts))!==draftSnapshot){
-        pcmToast('预设或条目编辑已变化，本次未保存。请核对后重新点击保存。','info');return;
-      }
+      if(!isCurrent()){changed();return;}
       if(choice==='check'){
         state.showDraftMarkers[side]=true;syncDraftControls();refreshDraftIndicators(side);void saveUiPrefs();return;
       }
       if(choice!=='save')return;
     }
-    const payload=pendingDrafts?JSON.parse(draftSnapshot):clone(preset);
-    const fresh=await host.request('save-preset',{name,preset:payload});
-    if(state[side]!==preset||state.tavernSource[side]!==name||JSON.stringify(preset)!==snapshot||JSON.stringify(buildPresetDraftSnapshot(preset,inlineDrafts))!==draftSnapshot){
-      if(state[side]===preset)state.dirty[side]=true;
-      pcmToast('已保存发起时的预设版本；保存期间又有编辑或切换，当前草稿已保留，请核对后再保存。','info');return;
+    const payload=JSON.parse(draftSnapshot);
+    if(source){
+      fresh=await host.request('save-preset',{name,preset:payload});
+    }else{
+      let value=String(state[side+'Name']||'').replace(/\.json$/i,'').trim();
+      let message='保存到酒馆\n请输入新预设名称，同名预设不会被覆盖。';
+      while(!fresh){
+        if(previous){
+          name=previous.name;
+        }else{
+          const input=await pcmShowModal(message,{withInput:true,defaultValue:value,okText:'保存',inputLabel:'预设名称'});
+          if(input==null)return;
+          if(!isCurrent()){changed();return;}
+          value=input.trim().replace(/\.json$/i,'').trim();
+          if(!value){message='保存到酒馆\n预设名称不能为空。';continue;}
+          name=value;
+        }
+        if(savingPresetNames.has(name)){pcmToast('该名称正在保存，请稍后再试。','info');return;}
+        savingPresetNames.add(name);
+        try{
+          const result=await host.request(previous?'verify-created-preset':'create-preset',{name,preset:payload});
+          if(result?.name!==name||!result.preset)throw Error('未取得新预设的保存结果');
+          fresh=result.preset;
+          unverifiedImports.delete(preset);
+        }catch(error){
+          if(!previous&&error.name==='PresetNameError'){
+            if(!isCurrent()){changed();return;}
+            message='保存到酒馆\n'+error.message;
+            continue;
+          }
+          if(!previous&&error.name==='PresetNotWritten')throw error;
+          if(error.name==='PresetMismatch'){
+            unverifiedImports.delete(preset);
+            pcmToast('酒馆中的「'+name+'」与提交的内容不同，当前草稿仍保留。请核对后另选名称。','warning');return;
+          }
+          if(previous&&error.name==='PresetMissing'){
+            unverifiedImports.delete(preset);
+            pcmToast('复查时仍未找到「'+name+'」，本次没有写入。请核对酒馆列表后再保存。','warning');return;
+          }
+          unverifiedImports.set(preset,{name,snapshot,draftSnapshot});
+          pcmToast(error.message+' 再点「保存」只会核对上次结果。','warning');return;
+        }finally{savingPresetNames.delete(name);}
+      }
+    }
+    if(!isCurrent()){
+      if(state[side]===preset&&state.tavernSource[side]===source){
+        state.dirty[side]=true;
+        if(!source){state.tavernSource[side]=name;state[side+'Name']=name+'.json';renderList(side);}
+      }
+      pcmToast('已将发起保存时的版本存入「'+name+'」。当前编辑或新载入的预设已保留。','info');return;
     }
     if(!applyTavernPreset(side,name,fresh))throw Error('保存完成，但未能从酒馆读回最新预设');
     pcmToast('已保存回酒馆预设「'+name+'」','success');
   }catch(error){console.error('[preset-compare-migrator] save to tavern failed',error);pcmToast('保存回酒馆失败：'+error.message,'error');}
-  finally{savingPresetSides.delete(side);savingPresetNames.delete(name);}
+  finally{savingPresetSides.delete(side);if(source)savingPresetNames.delete(source);}
 }
 /* 保存后或收到宿主事件后，按名经桥请求酒馆中的最新预设。 */
 async function reloadSideFromTavern(side,name){
@@ -1446,7 +1491,7 @@ async function completeRangeGroup(side,endId,selection){
   const result=createPromptRangeGroup(getBaiBaiGroupState(state[side]),ids,selection.startId,endId,name);
   snapshotGroupChange(side);ensureBaiBaiGroupState(state[side]);state[side].extensions.baibaiToolkit.presetPromptGroups=result.state;
   state.dirty[side]=true;state.groupCollapsed['g:'+side+':'+result.groupId]=false;finishGrouping();
-  pcmToastr.success('已分组 '+result.count+' 条；保存回酒馆后可在原生列表查看。本地文件请导出后导入酒馆。');
+  pcmToastr.success('已分组 '+result.count+' 条。点击「保存」存入酒馆后，可在原生列表查看。');
 }
 function finishGrouping(){state.grouping={side:null,groupId:null};renderAll();}
 function regexStatus(pair,oldScripts,newScripts){if(pair.oldIndex===null)return'added';if(pair.newIndex===null)return'removed';return equalValues(oldScripts[pair.oldIndex],newScripts[pair.newIndex])?'same':'changed';}
