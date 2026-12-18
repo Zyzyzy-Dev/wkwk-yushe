@@ -125,6 +125,14 @@ function readPresetByName(manager, name) {
 function readPresetWithLiveHelper(manager,name,settings){
   const stored=readPresetByName(manager,name);
   if(!stored)return null;
+  // 按需加载的占位项没有助手绑定。导出或保存前先取得同名来源，读取失败时停止操作。
+  if(stored.__tavernSprintPreset?.collection==='openai'){
+    return readCatalogPreset(manager,{},name).then(source=>withLiveHelper(manager,name,settings,source));
+  }
+  return withLiveHelper(manager,name,settings,stored);
+}
+
+function withLiveHelper(manager,name,settings,stored){
   // 助手立即写活动设置，随后才延迟写预设列表；仅同名且设置仍属于该预设时读取。
   const activeName=String(manager.getSelectedPresetName?.()||'');
   if(activeName===name&&String(settings?.preset_settings_openai||name)===name&&settings?.extensions&&typeof settings.extensions==='object'){
@@ -254,7 +262,7 @@ async function handleRequest(method, payload, controller) {
     if (!name || !preset || !Array.isArray(preset.prompts)) throw new Error('预设名称或数据无效');
     const manager = await getPresetManager();
     const {oai_settings}=await import('/scripts/openai.js');
-    const source=readPresetWithLiveHelper(manager,name,oai_settings);
+    const source=await readPresetWithLiveHelper(manager,name,oai_settings);
     if(!source)throw new Error('来源预设已不存在，请重新载入后保存');
     const saved = withPresetHelperBinding(preset,source);
     // 先看原生酒馆预设管理器当前选中的预设：同名才走 savePreset 的「重新应用刷新」路径
@@ -267,6 +275,14 @@ async function handleRequest(method, payload, controller) {
       await manager.savePreset(name, saved);
     } else {
       await manager.savePreset(name, saved, { skipUpdate: true });
+      const current=readPresetByName(manager,name);
+      // 保留 Tavern Sprint 管理的对象引用，已回收时让下次读取走宿主，避免永久占用缓存。
+      if(current?.__tavernSprintPreset?.collection==='openai')return clone(saved);
+      if(globalThis.__tavernSprintPresetCatalog && Array.isArray(current?.prompts)){
+        for(const key of Object.keys(current))if(!Object.hasOwn(saved,key))delete current[key];
+        Object.defineProperties(current,Object.getOwnPropertyDescriptors(saved));
+        return clone(current);
+      }
       const { presets, preset_names: names } = manager.getPresetList();
       applyPresetToMemory(presets, names, name, saved);
     }

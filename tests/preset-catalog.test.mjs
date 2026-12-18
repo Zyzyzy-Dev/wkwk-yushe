@@ -10,6 +10,37 @@ function fixture(names={当前:0,未打开:'1',其他:2}){
   return {manager,list};
 }
 const unexpected=()=>assert.fail('不应再读取其他预设');
+const declaration=()=>({__tavernSprintPreset:{collection:'openai',id:'未打开.json',revision:'v1'}});
+for(const evicted of [false,true]){
+  test('Tavern Sprint 只按名称读取选中的正文，允许读取后立即回收缓存 '+evicted,async()=>{
+    const {manager,list}=fixture(),placeholder=declaration(),body=preset('按需读取'),calls=[];
+    list.presets[1]=placeholder;
+    manager.getCompletionPresetByNameAsync=async function(name){
+      assert.equal(this,manager);calls.push(name);
+      if(!evicted)list.presets[1]=body;
+      return body;
+    };
+    assert.deepEqual(presetSummaries(list),[['当前',1],['未打开',null],['其他',null]]);
+    assert.deepEqual(calls,[]);
+    const result=await readCatalogPreset(manager,{ensureOpenAIPreset:unexpected},'未打开',unexpected);
+    assert.deepEqual(calls,['未打开']);assert.deepEqual(result,body);
+    result.prompts[0].content='编辑';assert.equal(body.prompts[0].content,'按需读取');
+    assert.equal(list.presets[1],evicted?placeholder:body);
+  });
+}
+test('Tavern Sprint 读取失败或占位数据变化时不回退整库、不写入旧结果，允许重试',async()=>{
+  const {manager,list}=fixture();
+  list.presets[1]=declaration();
+  const read=()=>readCatalogPreset(manager,{},'未打开',unexpected);
+  manager.getCompletionPresetByNameAsync=async()=>{throw Error('offline');};
+  await assert.rejects(read(),/重试/);
+  manager.getCompletionPresetByNameAsync=async()=>list.presets[1];
+  await assert.rejects(read(),/预设/);
+  manager.getCompletionPresetByNameAsync=async()=>{list.presets[1]=declaration();return preset('旧结果');};
+  await assert.rejects(read(),/重新选择|尚未就绪/);
+  manager.getCompletionPresetByNameAsync=async()=>preset('重试');
+  assert.deepEqual(await read(),preset('重试'));
+});
 for(const names of [['当前','未打开','其他'],{当前:0,未打开:'1',其他:2}]){
   test('按名称列出全部预设，列表不携带正文，名称结构为'+(Array.isArray(names)?'数组':'索引表'),async()=>{
     const {manager,list}=fixture(names);

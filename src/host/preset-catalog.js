@@ -48,7 +48,15 @@ export async function readCatalogPreset(manager,openai,name,request) {
   if (Array.isArray(original?.prompts)) return clone(original);
 
   let loaded;
-  if (typeof original==='string') {
+  const sprint=original?.__tavernSprintPreset?.collection==='openai';
+  if (sprint) {
+    // Tavern Sprint 可能在返回正文前就把数组还原为原占位项。使用返回值，不向其缓存写入副本。
+    if (typeof manager.getCompletionPresetByNameAsync!=='function') {
+      throw Error('预设按需读取接口不可用，请刷新酒馆或将 Tavern Sprint 的预设正文加载改回酒馆默认。');
+    }
+    try { loaded=await manager.getCompletionPresetByNameAsync(name); }
+    catch { throw Error('Tavern Sprint 未能读取所选预设，请重试或刷新酒馆。'); }
+  } else if (typeof original==='string') {
     loaded=parsedPreset(original);
   } else if (original==null && typeof openai.ensureOpenAIPreset==='function') {
     // 使用宿主的单项读取方法，避免切换聊天预设或一次加载整库。
@@ -63,6 +71,7 @@ export async function readCatalogPreset(manager,openai,name,request) {
   }
   const live=presets[index];
   if (Array.isArray(live?.prompts)) return clone(live);
+  if (sprint && live===original) return clone(parsedPreset(loaded));
   if (!loaded || live!==original) throw Error('预设内容尚未就绪，请稍后再试。');
   // 只补齐仍为空的原位置，供后续保存、导出读取同一份来源。绝不覆盖已加载的修改。
   if (live==null || typeof live==='string') presets[index]=loaded;

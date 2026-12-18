@@ -36,6 +36,13 @@ function onPortMessage(message) {
   if (!entry) return;
   pending.delete(message.id);
   clearTimeout(entry.timer);
+  // 旧宿主只返回已打开的预设正文。页面更新而宿主仍被缓存时，不能把这份残缺列表当作完整目录。
+  if (message.ok && entry.method==='list-presets' && Array.isArray(message.value)
+      && message.value.some(row=>Array.isArray(row?.[1]?.prompts))) {
+    entry.finish('failed','VersionMismatch');
+    entry.reject(new Error('酒馆仍在运行旧版酒馆盒子。请先保存编辑内容，刷新整个酒馆页面后再试。'));
+    return;
+  }
   if (message.ok) {entry.finish('success');entry.resolve(message.value);}
   else {
     const error = new Error(message.error?.message || '宿主请求失败');
@@ -72,7 +79,7 @@ async function request(method, payload) {
       finish('timeout');
       reject(new Error(method === 'persona-save' ? '等待人设保存结果超时，请先核对酒馆人设列表再决定是否重试。' : method === 'workbench-save-worldbook' ? '等待世界书保存结果超时，后台可能仍在处理；草稿已保留，请先导出草稿，再刷新酒馆核对，勿直接重复保存。' : `宿主请求超时：${method}`));
     }, timeoutMs);
-    pending.set(id, { resolve, reject, timer, finish });
+    pending.set(id, { method, resolve, reject, timer, finish });
     try {port.postMessage({ type: 'request', id, method, payload });}
     catch (error) {pending.delete(id);clearTimeout(timer);finish('failed', error?.name);reject(error);}
   });
