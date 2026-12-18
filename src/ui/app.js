@@ -393,6 +393,7 @@ function showEditor(fromShortcut=false){
 function onToggleEnabledClick(event){const tag=event.target.closest?.('[data-toggle-enabled]');if(tag){togglePromptEnabled(tag.dataset.side,tag.dataset.toggleEnabled);event.preventDefault();event.stopPropagation();}}
 let tavernPresetPickerSide='old';
 let tavernPresetPickerData=new Map();
+let tavernPresetRequest=0;
 function onTavernPickerClick(event){const target=event.target.closest?.('button');if(target?.dataset.action==='pull-tavern')tavernPresetPickerSide=target.dataset.side||'old';}
 // 配色常量须先初始化，再读取持久化偏好；否则 TDZ 会被回退逻辑吞掉。
 const UI_THEME_KEY='preset-compare-migrator.ui-theme';const UI_THEMES=[['auto','配色：自适应'],['day','配色：日间'],['night','配色：夜间']];const UI_THEME_ICONS={auto:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>',day:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',night:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>'};function loadUiTheme(){try{const v=localStorage.getItem(UI_THEME_KEY);return UI_THEMES.some(x=>x[0]===v)?v:'auto';}catch(error){return 'auto';}}function saveUiTheme(v){try{localStorage.setItem(UI_THEME_KEY,v);}catch(error){}}
@@ -1343,21 +1344,24 @@ let dropMarker=null,dropClass='',dropEndList=null;function clearDropMarker(){if(
 function applyDropGroup(side,id,groupId){const groupState=getBaiBaiGroupState(state[side]);if(!groupState&&!groupId)return;const ensured=ensureBaiBaiGroupState(state[side]);if(groupId)ensured.prompts[id]={groupId:String(groupId)};else delete ensured.prompts[id];}
 function onDragOver(event){html5DragPointer={x:event.clientX,y:event.clientY,t:performance.now()};const list=event.target.closest('.pcm-list');if(!list)return;event.preventDefault();const row=event.target.closest('.pcm-row');if(row){markDropTarget(row,event);return;}const groupHead=event.target.closest('.pcm-group-head'),group=groupHead?.closest('.pcm-group');if(group?.dataset.groupId){clearDropMarker();group.classList.add('pcm-group-drop');dropEndList=group;return;}if(dropEndList!==list){clearDropMarker();list.classList.add('pcm-drop-end');dropEndList=list;}}function onDrop(event){stopDragAutoScroll();const list=event.target.closest('.pcm-list');if(!list)return;event.preventDefault();const row=event.target.closest('.pcm-row');if(row){try{const data=JSON.parse(event.dataTransfer.getData('text/plain')),beforeId=markDropTarget(row,event,data.side===list.dataset.list?(data.ids&&data.ids.length?data.ids:data.id):null),targetSide=list.dataset.list,targetGroupId=groupIdForRow(row);clearDropMarker();placeDroppedPrompts(data.side,targetSide,data.ids&&data.ids.length>1?data.ids:[data.id],beforeId,targetGroupId);}catch{clearDropMarker();}return;}const groupHead=event.target.closest('.pcm-group-head'),group=groupHead?.closest('.pcm-group');if(group?.dataset.groupId){try{const data=JSON.parse(event.dataTransfer.getData('text/plain'));group.classList.remove('pcm-group-drop');const ids=data.ids&&data.ids.length>1?data.ids:[data.id];if(ids.length>1)assignPromptsToGroup(data.side,group.dataset.groupSide,ids,group.dataset.groupId);else assignPromptToGroup(data.side,group.dataset.groupSide,ids[0],group.dataset.groupId);}catch{}clearDropMarker();return;}try{const data=JSON.parse(event.dataTransfer.getData('text/plain'));clearDropMarker();if(data.ids&&data.ids.length>1)movePrompts(data.side,list.dataset.list,data.ids,null);else movePrompt(data.side,list.dataset.list,data.id,null);}catch{clearDropMarker();}}
 function onDragEnd(event){if(event.target instanceof Element)event.target.closest('.pcm-row')?.classList.remove('pcm-dragging');clearDropMarker();stopDragAutoScroll();if(html5DragLock){html5DragLock=false;pcmUnlock();}}
-async function tavernPresetCandidates(){try{return new Map(await host.request('list-presets'));}catch(error){console.warn('[preset-compare-migrator] Failed to read host presets',error);return new Map();}}
 function renderTavernPresetPicker(picker){
   const list=picker.querySelector('[data-picker-list]');
   const query=picker.querySelector('[data-preset-search]').value.trim().toLocaleLowerCase();
   list.replaceChildren();
-  for(const [name,preset] of tavernPresetPickerData){
+  for(const [name,count] of tavernPresetPickerData){
     if(query&&!name.toLocaleLowerCase().includes(query))continue;
     const item=btn(name,'choose-tavern','pcm-picker-item');item.dataset.presetName=name;
-    item.append(el('small','',preset.prompts.length+' 个条目'));list.append(item);
+    item.append(el('small','',count==null?'点击读取':count+' 个条目'));list.append(item);
   }
   if(!list.childElementCount){const empty=el('p','pcm-preset-search-empty','没有找到匹配的预设');empty.setAttribute('role','status');list.append(empty);}
   list.scrollTop=0;
 }
 async function pullTavernPreset(){
-  const candidates=await tavernPresetCandidates();
+  const request=++tavernPresetRequest,dialog=document.getElementById(APP_ID+'-dialog');
+  let candidates;
+  try{candidates=new Map(await host.request('list-presets'));}
+  catch(error){if(request===tavernPresetRequest&&dialog?.isConnected)pcmToastr.error(error.message,'读取酒馆预设列表失败');return;}
+  if(request!==tavernPresetRequest||!dialog?.isConnected)return;
   if(!candidates.size){pcmToastr.warning('未能读取 Chat Completion/OpenAI 预设。','未找到酒馆预设');return;}
   tavernPresetPickerData=candidates;
   let picker=document.querySelector('[data-tavern-picker]');
@@ -1371,13 +1375,28 @@ async function pullTavernPreset(){
     const list=el('div','pcm-picker-list');list.dataset.pickerList='';panel.append(list);
     picker.append(panel);document.getElementById(APP_ID+'-dialog').append(picker);
   }
+  picker.querySelector('h3').textContent='选择酒馆预设';
   picker.querySelector('[data-preset-search]').value='';renderTavernPresetPicker(picker);picker.classList.add('open');
 }
-function chooseTavernPreset(name){
-  const preset=tavernPresetPickerData.get(name);if(!preset)return;
-  replaceImportedPreset(tavernPresetPickerSide,clone(preset),name+'.json',name);
-  document.querySelector('[data-tavern-picker]')?.classList.remove('open');
-  pcmToastr.success('已从酒馆载入：'+name);
+async function chooseTavernPreset(name){
+  const picker=document.querySelector('[data-tavern-picker]');
+  if(!picker?.classList.contains('open')||!tavernPresetPickerData.has(name))return;
+  const side=tavernPresetPickerSide,previous=state[side],request=++tavernPresetRequest;
+  const current=()=>request===tavernPresetRequest&&side===tavernPresetPickerSide&&state[side]===previous
+    &&picker.isConnected&&picker.classList.contains('open');
+  const title=picker.querySelector('h3');
+  title.textContent='正在读取预设…';
+  try{
+    const preset=await host.request('read-preset',{name});
+    if(!current())return;
+    replaceImportedPreset(side,preset,name+'.json',name);
+    picker.classList.remove('open');
+    pcmToastr.success('已从酒馆载入：'+name);
+  }catch(error){
+    if(current())pcmToastr.error(error.message,'预设读取失败，请重新选择');
+  }finally{
+    if(request===tavernPresetRequest)title.textContent='选择酒馆预设';
+  }
 }
 let pendingGroupSnapshot=null;function snapshotGroupChange(side){const isBatch=state.multiSelect.enabled&&(state.multiSelect.selected.old.size>1||state.multiSelect.selected.new.size>1);if(isBatch&&pendingGroupSnapshot?.side===side)return;const action=moveSnapshot(side);pushUndo(action);if(isBatch){pendingGroupSnapshot=action;queueMicrotask(()=>{if(pendingGroupSnapshot===action)pendingGroupSnapshot=null;});}}
 function renderMultiDelete(side){

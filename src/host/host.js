@@ -5,6 +5,7 @@ import { handleAiStitch } from './ai-stitch.js';
 import { handlePersonaRequest } from './persona-workbench.js';
 import { exportPresetFile } from './preset-export.js';
 import {presetCreateIO, saveImportedPreset} from './preset-create.js';
+import {presetSummaries,readCatalogPreset} from './preset-catalog.js';
 import {downloadJsonFile} from './json-download.js';
 import {buildSnapshotShare, readSnapshotShare, makeImportedSnapshots, MAX_SNAPSHOT_SHARE_COUNT} from '../features/snapshot/snapshot-share.js';
 import {previewSnapshotShare, shareBookIndex, shareBookChecks, assertNoShareConflicts, assertSharedSwitches, sharePresetIndexes, sharePresetChecks} from './snapshot-share-checks.js';
@@ -140,16 +141,8 @@ async function getPresetManager() {
 }
 
 async function listTavernPresets() {
-  const candidates = new Map();
-  const add = (name, preset) => {
-    if (preset && Array.isArray(preset.prompts)) candidates.set(String(name || '未命名预设'), clone(preset));
-  };
-  const module = await import('/scripts/openai.js');
-  const names = module.openai_setting_names || {};
-  const settings = module.openai_settings || [];
-  if (Array.isArray(names)) names.forEach((name, index) => add(name, settings[index]));
-  else Object.entries(names).forEach(([name, index]) => add(name, settings[Number(index)]));
-  return [...candidates.entries()];
+  const manager=await getPresetManager();
+  return presetSummaries(manager.getPresetList());
 }
 
 const PERSONA_ENTRY_KEY = 'preset_compare_persona_entry';
@@ -249,8 +242,11 @@ async function handleRequest(method, payload, controller) {
     return saveImportedPreset(io,payload,method==='verify-created-preset');
   },false);
   if (method === 'read-preset') {
-    const manager = await getPresetManager();
-    return clone(readPresetByName(manager, String(payload?.name || '')));
+    const [manager,openai]=await Promise.all([getPresetManager(),import('/scripts/openai.js')]);
+    return readCatalogPreset(manager,openai,String(payload?.name||''),async body=>{
+      const script=await import('/script.js');
+      return readSnapshotPersistence({script},'/api/settings/get',body,{timeoutMs:20000,label:'酒馆预设'});
+    });
   }
   if (method === 'save-preset') {
     const name = String(payload?.name || '');

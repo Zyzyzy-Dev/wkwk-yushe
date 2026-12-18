@@ -24,17 +24,18 @@ function harness() {
   const functions = ['pushUndo','updateUndoButton','undoLast','onTavernPickerClick','chooseTavernPreset','loadFile','moveSnapshot','duplicatePrompt','promptEnabled','replaceImportedPreset','discardSideUndo'];
   const deps = {state, clone, prepareEditorPreset, promptOrderEntry:findPromptOrderEntry, listOrderIndex:{},
     byId:side=>new Map(state[side].prompts.map(p=>[p.identifier,p])), createIdentifier:()=>'copy',
-    getBaiBaiGroupState:()=>null, tavernPresetPickerData:picked,
-    document:{querySelector:()=>null, querySelectorAll:()=>[button]}, pcmToastr:{success(){}, error:e=>notices.push(e)},
+    getBaiBaiGroupState:()=>null, tavernPresetPickerData:new Map([['B',null]]),
+    host:{request:async(method,{name})=>{assert.equal(method,'read-preset');return clone(picked.get(name));}},
+    document:{querySelector:s=>s==='[data-tavern-picker]'?{isConnected:true,querySelector:()=>({}),classList:{contains:()=>true,remove(){}}}:null, querySelectorAll:()=>[button]}, pcmToastr:{success(){}, error:e=>notices.push(e)},
     rebuildCache(){}, renderAll(){}, resetImportedGroups(){}, hideCompare(){}};
   const code = functions.map(functionSource).join('\n') + `
-    let tavernPresetPickerSide='old';
+    let tavernPresetPickerSide='old',tavernPresetRequest=0;
     function snapshotGroupChange(side){pushUndo(moveSnapshot(side));}
     return {duplicatePrompt, undoLast, loadFile, choose(side) {
       const event = data => ({target:{closest:()=>({dataset:data})},stopImmediatePropagation(){this.stopped=true;}});
       onTavernPickerClick(event({action:'pull-tavern',side}));
       const click=event({action:'choose-tavern',presetName:'B'});
-      onTavernPickerClick(click); if(!click.stopped)chooseTavernPreset('B');
+      onTavernPickerClick(click); if(!click.stopped)return chooseTavernPreset('B');
     }};
   `;
   return {state, button, notices, ...new Function(...Object.keys(deps),code)(...Object.values(deps))};
@@ -44,7 +45,7 @@ for (const side of ['old','new']) for (const route of ['file','tavern']) {
     const e=harness(), other=side==='old'?'new':'old', otherBefore=clone(e.state[other]);
     e.duplicatePrompt(side,'entry');e.duplicatePrompt(other,'entry');
     e.state.history.push({type:'edit',side,id:'entry',before:{identifier:'entry',content:'stale'},modifiedBefore:[]});
-    if(route==='tavern')e.choose(side);
+    if(route==='tavern')await e.choose(side);
     else await e.loadFile(side,{name:'A.json', text:async()=>JSON.stringify(fixture())});
     assert.deepEqual(e.state.history.map(h=>h.side),[other]);
     const loaded=clone(e.state[side]);assert.equal(e.button.disabled,false);
