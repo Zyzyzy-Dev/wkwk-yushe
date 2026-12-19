@@ -125,23 +125,21 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
     const credentials = () => secret.value === masked
       ? { secretId: savedId, newSecret: '' }
       : { secretId: '', newSecret: secret.value.trim() };
-    const model = field('默认模型', profile?.model || ''); model.required = true; model.placeholder = '搜索或输入中转站模型名称';
-    const modelRow = node('div', 'pcm-api-input-row'); model.replaceWith(modelRow); modelRow.append(model);
-    const modelMenu = node('div', 'pcm-api-model-menu'); modelMenu.hidden = true; modelMenu.setAttribute('role', 'group'); modelMenu.setAttribute('aria-label', '可用模型');
-    let models = [];
-    const renderModels = () => {
-      modelMenu.replaceChildren(); modelMenu.hidden = !models.length;
-      const matches = models.filter(value => value.toLowerCase().includes(model.value.toLowerCase()));
-      for (const value of matches) modelMenu.append(button(value, () => { model.value = value; modelMenu.hidden = true; }));
-      if (!matches.length) modelMenu.append(node('p', '', '没有匹配模型，可直接手动填写'));
-    };
-    model.addEventListener('input', renderModels); model.addEventListener('focus', renderModels);
-    modelRow.append(iconButton('拉取模型', refreshPath, () => run(async () => {
-      models = await host.request('api-manager-models', { url: url.value.trim(), ...credentials(), additional });
-      renderModels(); message(models.length ? '已拉取 '+models.length+' 个模型，点击选择或搜索' : '未返回模型，可手动填写');
-    })));
-    modelRow.parentElement.append(modelMenu);
-    const clearModels = () => { models = []; modelMenu.hidden = true; modelMenu.replaceChildren(); };
+    const model = field('默认模型', profile?.model || ''); model.required = true; model.placeholder = '输入模型名称或从列表选择';
+    const modelRow = node('div', 'pcm-api-input-row');
+    const picker = createApiModelPicker({model, node, button, iconButton});
+    const clearModels = () => { picker.setModels([]); message(''); };
+    const fetchModels = iconButton('拉取模型', refreshPath, () => run(async () => {
+      message('正在拉取模型…');
+      try {
+        const models = await host.request('api-manager-models', { url: url.value.trim(), ...credentials(), additional });
+        if (disposed) return;
+        picker.setModels(models);
+        message(models.length ? '' : '未返回模型，可手动填写');
+      } catch (error) { clearModels(); throw error; }
+    }));
+    modelRow.append(model.parentElement, picker.toggle, fetchModels);
+    editor.append(modelRow, picker.menu);
     url.addEventListener('input', clearModels); secret.addEventListener('input', clearModels);
     const editorStatus = node('p', 'pcm-api-editor-status'); editorStatus.setAttribute('role', 'status'); editor.append(editorStatus);
     const actions = node('div', 'pcm-snapshot-actions');
@@ -154,4 +152,80 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
     modal.showModal(); name.focus();
   }
   return { element, refresh: () => run(refresh), destroy() { disposed = true; grouping.destroy();editor.replaceChildren(); element.remove(); } };
+}
+
+// 搜索词只属于本次展开的列表。手填模型、搜索、重新拉取都不会自动选中候选项。
+export function createApiModelPicker({model, node, button, iconButton}) {
+  const menu = node('div', 'pcm-api-model-menu');
+  menu.setAttribute('role', 'group');
+  menu.setAttribute('aria-label', '可用模型');
+  const header = node('div', 'pcm-api-model-filter');
+  const search = node('input');
+  search.type = 'search';
+  search.placeholder = '搜索模型';
+  search.setAttribute('aria-label', '搜索模型');
+  search.autocomplete = 'off';
+  search.spellcheck = false;
+  const count = node('small');
+  count.setAttribute('role', 'status');
+  const results = node('div', 'pcm-api-model-results');
+  const empty = node('p', '', '没有匹配的模型，试试其他关键词');
+  header.append(search, count);
+  menu.append(header, results);
+  const toggle = iconButton('展开模型列表', 'm6 9 6 6 6-6', () => show(menu.hidden));
+  const rows = new Map();
+  let current;
+
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    let matches = 0;
+    for (const [value, row] of rows) {
+      row.hidden = query !== '' && !value.toLowerCase().includes(query);
+      if (!row.hidden) matches++;
+    }
+    count.textContent = query ? matches+' / '+rows.size : rows.size+' 个模型';
+    empty.hidden = matches > 0;
+    results.scrollTop = 0;
+  }
+  function markCurrent() {
+    current?.removeAttribute('aria-current');
+    current = rows.get(model.value);
+    current?.setAttribute('aria-current', 'true');
+  }
+  function show(open) {
+    menu.hidden = !open;
+    toggle.title = open ? '收起模型列表' : '展开模型列表';
+    toggle.setAttribute('aria-label', toggle.title);
+    toggle.setAttribute('aria-expanded', String(open));
+    search.value = '';
+    if (!open) return;
+    filter();
+    menu.scrollIntoView({block:'nearest'});
+  }
+  function setModels(models) {
+    rows.clear();
+    for (const value of models) {
+      rows.set(value, button(value, () => {
+        model.value = value;
+        markCurrent();
+        show(false);
+        toggle.focus({preventScroll:true});
+      }));
+    }
+    results.replaceChildren(...rows.values(), empty);
+    results.classList.toggle('is-long', rows.size >= 5);
+    toggle.hidden = !rows.size;
+    markCurrent();
+    show(rows.size > 0);
+  }
+  search.addEventListener('input', filter);
+  model.addEventListener('input', markCurrent);
+  menu.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    show(false);
+    toggle.focus();
+  });
+  setModels([]);
+  return {menu, toggle, setModels};
 }

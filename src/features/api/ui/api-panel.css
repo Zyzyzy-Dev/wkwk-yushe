@@ -15,10 +15,33 @@
 .pcm-api-modal::backdrop{background:#0008}
 .pcm-api-modal .pcm-api-editor{border:0;margin:0;padding:22px;max-width:none}
 .pcm-api-editor-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.pcm-api-editor-head h3{margin:0;font-size:19px}
-.pcm-api-input-row{display:flex;gap:8px;align-items:center;min-width:0}.pcm-api-input-row input{flex:1}
-.pcm-api-model-menu{max-height:190px;overflow:auto;border:1px solid var(--snap-border);border-radius:8px;margin-top:6px;background:var(--snap-bg)}
-.pcm-api-model-menu button{display:block;text-align:left;white-space:normal;overflow-wrap:anywhere;width:100%;border:0;border-radius:0;background:transparent;padding:9px 12px;color:var(--snap-fg)}
-.pcm-api-model-menu button:hover,.pcm-api-model-menu button:focus-visible{background:var(--snap-card)}
+.pcm-api-input-row{position:relative;display:flex;gap:8px;align-items:flex-end;min-width:0;margin-top:12px}
+.pcm-api-input-row .pcm-api-field{flex:1;margin:0}
+.pcm-api-input-row .pcm-api-icon{margin-bottom:3px}
+.pcm-api-input-row .pcm-api-icon[aria-expanded]{position:absolute;right:0;top:-5px;display:flex;gap:3px;width:auto;height:28px;min-height:28px;padding:0 2px;border:none;background:transparent;color:var(--snap-accent);font-size:12px}
+.pcm-api-input-row .pcm-api-icon[hidden],.pcm-api-model-menu [hidden]{display:none}
+.pcm-api-input-row [aria-expanded]::before{content:attr(aria-label)}
+.pcm-api-input-row [aria-expanded] svg{width:15px;height:15px}
+.pcm-api-input-row [aria-expanded=true] svg{transform:rotate(180deg)}
+.pcm-api-model-menu{overflow:hidden;border:1px solid var(--snap-border);border-radius:9px;margin-top:8px;background:var(--snap-bg)}
+.pcm-api-model-filter{display:flex;align-items:center;gap:10px;padding:7px 12px 7px 7px;border-bottom:1px solid var(--snap-border)}
+.pcm-api-model-filter input{flex:1;min-height:34px;padding:6px 9px;background:var(--snap-card)}
+.pcm-api-model-filter input:focus{outline:2px solid var(--snap-accent);outline-offset:-2px}
+.pcm-api-model-filter small{white-space:nowrap;font-variant-numeric:tabular-nums;opacity:.8}
+.pcm-api-model-results{max-height:190px;max-height:min(190px,30dvh);overflow-y:auto;overscroll-behavior:contain}
+.pcm-api-model-results.is-long{height:190px}
+.pcm-api-model-results p{margin:0;padding:16px 12px;font-size:13px;text-align:center;opacity:.8}
+.pcm-api-model-results button{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;white-space:normal;overflow-wrap:anywhere;width:100%;border:0;border-radius:0;background:transparent;padding:9px 12px;color:var(--snap-fg)}
+.pcm-api-model-results button:hover,.pcm-api-model-results button:focus-visible{background:var(--snap-card);outline-offset:-2px}
+.pcm-api-model-results button[aria-current=true]{background:color-mix(in srgb,var(--snap-accent) 13%,var(--snap-bg));font-weight:600}
+.pcm-api-model-results button[aria-current=true]::after{content:"✓";color:var(--snap-accent)}
+@media(max-height:720px){
+  .pcm-api-modal div.pcm-api-editor{padding:12px}
+  .pcm-api-editor>.pcm-api-field{margin:7px 0;gap:3px}
+  .pcm-api-input-row{margin-top:7px}
+  div.pcm-api-editor>.pcm-snapshot-actions{margin-top:10px}
+  .pcm-api-model-results{max-height:clamp(96px,calc(100dvh - 510px),190px)}
+}
 .pcm-api-editor-status{font-size:12px;line-height:1.5}.pcm-api-editor-status:empty{display:none}.pcm-api-editor-status.is-error{border-left:3px solid #ca967b;padding-left:8px}
 .pcm-api-editor>.pcm-snapshot-actions{justify-content:flex-end;margin-top:20px}
 @media(max-width:650px){.pcm-api-modal .pcm-api-editor{padding:16px}.pcm-api-details{gap:8px 10px}.pcm-api-manager .pcm-snapshot-header{gap:6px}}
@@ -33,8 +56,8 @@
 .pcm-api-entry-toggle::before{content:'';width:6px;height:6px;flex:none;border:1px solid currentColor;border-radius:50%}
 .pcm-api-manager .pcm-api-entry-toggle[aria-pressed=true]{border-style:solid;border-color:var(--snap-accent);background:color-mix(in srgb,var(--snap-accent) 22%,var(--snap-bg))}
 .pcm-api-entry-toggle[aria-pressed=true]::before{background:currentColor}
-.pcm-api-modal,.pcm-api-model-menu,.pcm-dialog:has(>.pcm-api-manager){scrollbar-width:none}
-.pcm-api-modal::-webkit-scrollbar,.pcm-api-model-menu::-webkit-scrollbar,.pcm-dialog:has(>.pcm-api-manager)::-webkit-scrollbar{display:none}
+.pcm-api-modal,.pcm-api-model-results,.pcm-dialog:has(>.pcm-api-manager){scrollbar-width:none}
+.pcm-api-modal::-webkit-scrollbar,.pcm-api-model-results::-webkit-scrollbar,.pcm-dialog:has(>.pcm-api-manager)::-webkit-scrollbar{display:none}
 /* 标题与全部控制始终同行，窄屏缩小控制尺寸。 */
 .pcm-api-manager .pcm-snapshot-header{flex-wrap:nowrap}
 .pcm-api-manager .pcm-snapshot-heading{flex:1;white-space:nowrap}
