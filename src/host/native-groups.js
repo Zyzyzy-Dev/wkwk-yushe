@@ -4,6 +4,7 @@ import { groupModel, memberGroup, changeGroups, installGroupGate, UNGROUPED } fr
 import { captureNativeGroupLayout, nativeGroupLayoutIntact, updatePresetGroupParts } from './native-group-layout.js';
 import { readNativePresetEntries } from './native-preset-entries.js';
 import { createNativePromptToggle } from './native-prompt-toggle.js';
+import { capturePromptCopy, copiedPromptId } from './native-prompt-copy.js';
 
 const PREF = 'preset_compare_native_groups';
 const ROOT = 'pcm-native-groups';
@@ -101,7 +102,42 @@ export function installNativeGroups(env) {
         return name && pm?.listElement && pm.activeCharacter
             ? `preset:${name}:${pm.activeCharacter.identifier ?? pm.activeCharacter.id ?? ''}` : null;
     }
+    let pendingCopy = null;
+    function watchPromptCopy(event) {
+        const icon = event.target.closest?.('.prompt-manager-copy-action[title="copy"]');
+        if (!icon || !owns('preset')) return;
+        const pm = openai.promptManager, row = icon.closest('[data-pm-identifier]');
+        if (!pm?.activeCharacter || !row || row.parentElement !== pm.listElement || pm.listElement !== event.currentTarget) return;
+        const name = presetManager.getPresetManager('openai')?.getSelectedPresetName();
+        const state = openai.oai_settings?.extensions?.baibaiToolkit?.presetPromptGroups;
+        const copy = capturePromptCopy(row.dataset.pmIdentifier, state, pm.getPromptOrderForCharacter(pm.activeCharacter), pm.serviceSettings?.prompts);
+        if (!name || !copy) return;
+        const job = pendingCopy = { pm, key: presetKey(name, pm), chat: script.getCurrentChatId?.(), copy };
+        // 助手在当前点击的微任务中更新 in_use。没有产生副本时，不把后续新增误认为复制。
+        setTimeout(() => {
+            if (pendingCopy !== job) return;
+            acceptPromptCopy();
+            pendingCopy = null;
+        }, 0);
+    }
+    function acceptPromptCopy() {
+        const { pm, key, chat, copy } = pendingCopy;
+        if (!owns('preset') || pm !== openai.promptManager || !pm.activeCharacter || chat !== script.getCurrentChatId?.()) return;
+        if (key !== presetKey(presetManager.getPresetManager('openai')?.getSelectedPresetName(), pm)) return;
+        const order = pm.getPromptOrderForCharacter(pm.activeCharacter);
+        if (order?.length === copy.ids.length) return;
+        pendingCopy = null;
+        const toolkit = openai.oai_settings?.extensions?.baibaiToolkit;
+        const state = toolkit?.presetPromptGroups;
+        const id = copiedPromptId(copy, state, order, pm.serviceSettings?.prompts);
+        if (!id) return;
+        // 跟随助手的当前设置保存，不把未保存的条目或其他编辑强制写回预设文件。
+        const assign = value => ({ ...value, prompts: { ...value.prompts, [id]: { groupId: copy.groupId } } });
+        toolkit.presetPromptGroups = assign(state);
+        if (fast?.key === key) fast.value = assign(fast.value);
+    }
     function readGateState() {
+        if (pendingCopy) acceptPromptCopy();
         if (fast) {
             const name = presetManager.getPresetManager('openai')?.getSelectedPresetName();
             if (fast.key === presetKey(name, openai.promptManager)) return fast.value;
@@ -340,6 +376,8 @@ export function installNativeGroups(env) {
             delegated = enabled ? null : { list, toolbar, anchor };
             if (enabled) list.addEventListener('click', toggleMember, true);
             else list.removeEventListener('click', toggleMember, true);
+            if (enabled) list.addEventListener('click', watchPromptCopy, true);
+            else list.removeEventListener('click', watchPromptCopy, true);
             if (enabled) list.addEventListener('click', syncNativePromptSwitch);
             else list.removeEventListener('click', syncNativePromptSwitch);
         }
@@ -488,6 +526,7 @@ export function installNativeGroups(env) {
     function refresh() {
         clearTimeout(scheduled); scheduled = 0; observer.disconnect();
         try {
+            if (pendingCopy) acceptPromptCopy();
             const pm = openai.promptManager;
             const presetOwned = owns('preset');
             const ready = presetOwned

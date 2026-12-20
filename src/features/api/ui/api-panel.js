@@ -7,7 +7,7 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
   const node = (tag, cls, text) => { const el = document.createElement(tag); el.className = cls || ''; if (text !== undefined) el.textContent = text; return el; };
   const element = node('main', 'pcm-snapshots pcm-api-manager');
   element.setAttribute('aria-label', quick ? 'API 快切' : 'API 管理'); if(quick) element.classList.add('pcm-api-quick');
-  let data, busy = false, disposed = false, editing = null;
+  let data, busy = false, disposed = false;
   function button(label, action) { const b = node('button', '', label); b.type = 'button'; b.addEventListener('click', event => { event.stopPropagation(); void action(); }); return b; }
   const header = node('header', 'pcm-snapshot-header');
   const heading = node('div', 'pcm-snapshot-heading'); heading.append(node('h2', '', quick ? 'API 快切' : 'API 管理'));
@@ -36,7 +36,7 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
   const list = node('section', 'pcm-snapshot-list');
   const modal = node('dialog', 'pcm-api-modal'); modal.setAttribute('aria-label', 'API 方案编辑');
   const editor = node('div', 'pcm-api-editor'); editor.hidden = true; modal.append(editor);
-  const closeEditor = () => { if (busy) return; modal.close(); editor.hidden = true; editor.replaceChildren(); editing = null; };
+  const closeEditor = () => { if (busy) return; modal.close(); editor.hidden = true; editor.replaceChildren(); };
   modal.addEventListener('cancel', event => { event.preventDefault(); closeEditor(); });
   const saveCurrent = button('保存当前设置', () => run(async () => {
     const name = await prompt('为当前 API 和模型起个名称', '我的 API'); if (!name) return;
@@ -111,7 +111,7 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
   function edit(profile = null) {
     if (!data || busy) return;
     let additional = profile ? profile.additional : {custom_include_body:'',custom_exclude_body:'',custom_include_headers:''};
-    editing = profile; editor.replaceChildren(); editor.hidden = false;
+    editor.replaceChildren(); editor.hidden = false;
     const editorHead = node('header', 'pcm-api-editor-head'); editorHead.append(node('h3', '', profile ? '编辑 API' : '创建 API'), iconButton('关闭编辑', 'm6 6 12 12M6 18 18 6', closeEditor)); editor.append(editorHead);
     const name = field('方案名称', profile?.name); name.required = true; name.maxLength = 100;
     const url = field('API 地址', profile?.connection.custom_url || '', 'url'); url.placeholder = 'https://example.com/v1'; url.required = true;
@@ -144,14 +144,43 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
     const editorStatus = node('p', 'pcm-api-editor-status'); editorStatus.setAttribute('role', 'status'); editor.append(editorStatus);
     const actions = node('div', 'pcm-snapshot-actions');
     const extra = button('附加参数', async () => { const next = await editApiAdditional({parent:element,value:additional}); if(next !== null) {additional=next;clearModels();} }); extra.style.marginRight='auto'; actions.append(extra);
-    const save = node('button', '', '保存方案'); save.type = 'button'; actions.append(save, button('取消', closeEditor)); editor.append(actions);
-    save.onclick = event => { event.preventDefault(); if (![name,url,model].every(input=>input.reportValidity())) return; void run(async () => {
-      await host.request('api-manager-save', { profile: { id: editing?.id, name: name.value, source: 'custom', model: model.value, connection: { custom_url: url.value }, secretId: credentials().secretId, additional }, newSecret: credentials().newSecret });
-      secret.value = ''; modal.close(); editor.hidden = true; editor.replaceChildren(); editing = null; await refresh(); message('方案已保存，当前连接保持原样');
-    }); };
+    function save(asCopy) {
+      if (!(asCopy ? [url,model] : [name,url,model]).every(input=>input.reportValidity())) return;
+      return run(async () => {
+        let targetName = name.value.trim();
+        if (asCopy) {
+          const suggested = suggestApiCopyName(targetName || profile.name, data.profiles);
+          const answer = await prompt('另存为新的 API 方案', suggested, '新方案名称');
+          if (answer == null || disposed || !modal.open) return;
+          targetName = answer.trim();
+          if (!targetName || targetName.length > 100) throw Error('方案名称需为 1–100 个字符');
+        }
+        const {secretId, newSecret} = credentials();
+        // 另存只传当前表单，不带原方案 ID。新 ID 由宿主生成，原方案的快照绑定保持不变。
+        const draft = { name: targetName, source: 'custom', model: model.value, connection: { custom_url: url.value }, secretId, additional };
+        if (profile && !asCopy) draft.id = profile.id;
+        await host.request('api-manager-save', { profile: draft, newSecret });
+        secret.value = ''; modal.close(); editor.hidden = true; editor.replaceChildren();
+        await refresh();
+        message(asCopy ? '已另存为「'+targetName+'」，原方案和当前连接保持不变' : '方案已保存，当前连接保持原样');
+      });
+    }
+    if (profile) actions.append(button('另存', () => save(true)));
+    actions.append(button('保存方案', () => save(false)), button('取消', closeEditor));
+    editor.append(actions);
     modal.showModal(); name.focus();
   }
   return { element, refresh: () => run(refresh), destroy() { disposed = true; grouping.destroy();editor.replaceChildren(); element.remove(); } };
+}
+
+export function suggestApiCopyName(name, profiles) {
+  const used = new Set(profiles.map(item => item.name));
+  if (!used.has(name)) return name;
+  for (let i = 1; ; i++) {
+    const suffix = i === 1 ? ' 副本' : ' 副本 '+i;
+    const candidate = name.slice(0, 100 - suffix.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + suffix;
+    if (!used.has(candidate)) return candidate;
+  }
 }
 
 // 搜索词只属于本次展开的列表。手填模型、搜索、重新拉取都不会自动选中候选项。
