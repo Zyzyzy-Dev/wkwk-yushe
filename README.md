@@ -2,19 +2,15 @@
 
 这是一个用于 SillyTavern OpenAI / Chat Completion 预设的对比和迁移插件。它可以同时载入旧版与新版预设，快速查看条目与正则差异，并将条目、正则或修改后的内容迁移到另一版本。
 
-## 代码结构与隔离
+## 安装与使用
 
-功能代码全部位于 `src/`，按 `host`（酒馆宿主）、`features/api`（API 管理）、`features/snapshot`（设置快照）、`features/worldbook`（世界书）、`features/persona`（用户人设）、`features/preset`（预设）、`shared`（公共工具）和 `ui`（iframe 入口与公共界面）分类。每个功能的界面放在对应目录的 `ui/` 中。
+在 SillyTavern 的扩展管理中安装或更新插件，刷新后从扩展菜单打开「预设更新编辑器」。手动安装时，请将 `index.js`、`manifest.json`、`README.md` 和整个 `src/` 一同放在扩展目录内，保留原有目录层级。
 
-根目录 `index.js` 只启动宿主控制器；JS 模块通过 import / export 连接，HTML 加载 iframe 独立样式。源文件开头说明用途，图片用途见资源目录说明。详见 [源码目录说明](src/README.md)。
+插件主要面向 SillyTavern 网页版，也提供 TauriTavern 适配。编辑器、世界书、API 管理和设置快照使用独立界面。在酒馆原生列表中操作分组会直接保存，无法通过编辑器的撤回功能还原。
 
-[tests/](tests/README.md) 仅供 Node 开发测试，在插件根目录执行 `node --test`；不参与插件运行，也不会被运行入口加载。
+## 2.2.9 安装包整理（2026-12-24）
 
-本项目以 **SillyTavern 官方 Web 版为主目标**，同时对 **TauriTavern** 做可选适配：标准路径只使用 SillyTavern 的扩展加载器、`openai.js`、`preset-manager.js` 和事件总线；仅检测到 `window.__TAURITAVERN__` 时才动态加载 TauriTavern `layout-kit.js`，把同源 iframe 标记为 `ViewportHost` 并转发 IME 高度。Tauri 适配失败或超时不会阻塞标准 SillyTavern UI，普通浏览器继续使用 `visualViewport` 回退。
-
-`manifest.json` 不加载根样式。对比、世界书、API 和快照界面仍在 iframe 内隔离，通过宿主桥访问酒馆。1.9.0 的原生列表分组是明确的例外：`src/host/native-groups.js` 在主页面原生列表内添加控件，按需加载只作用于盒子分组控件的样式。原生分组操作直接保存，不使用对比编辑器的草稿或撤回历史。
-
-纯功能回归测试运行：`node --test`（自动发现 `tests/` 下的用例）。
+- 精简了安装包，原有功能和设置保持不变，无需重新配置。
 
 ## 2.2.8 API 方案另存与快速复制归组（2026-12-21）
 
