@@ -25,13 +25,14 @@ export function createAiStitchPanel({session:s,host,isCurrent,onBack,onSave,onAr
  root.append(head);
  const select=node('select');select.setAttribute('aria-label','AI 来源');select.addEventListener('change',()=>{s.profileId=select.value;s.model=undefined;s.overrides={};void refreshConnection();});
  const apiRow=node('div');apiRow.className='pcm-ai-api-row';apiRow.append(node('span','API:'),select);controls.append(apiRow);
+ const keyHint=node('small');keyHint.hidden=true;keyHint.setAttribute('role','status');controls.append(keyHint);
  let connectionRevision=0,modelRevision=0,expectedSource,localModels=false;s.overrides??={};
  const connectionInfo=node('div'),urlInput=node('input'),keyInput=node('input');connectionInfo.className='pcm-ai-connection';
  for(const [input,label] of [[urlInput,'URL'],[keyInput,'密钥（打码）']]){input.placeholder=label;input.setAttribute('aria-label',label);connectionInfo.append(input);}
  keyInput.type='password';keyInput.autocomplete='new-password';keyInput.value=s.overrides.key||'';
  keyInput.title='填写临时密钥，仅用于本次缝合；留空沿用方案密钥';
  urlInput.addEventListener('input',()=>{s.overrides.url=urlInput.value;clearModelList();});
- keyInput.addEventListener('input',()=>{if(keyInput.value)s.overrides.key=keyInput.value;else delete s.overrides.key;clearModelList();});
+ keyInput.addEventListener('input',()=>{if(keyInput.value)s.overrides.key=keyInput.value;else delete s.overrides.key;keyHint.hidden=!keyHint.textContent||!!keyInput.value;clearModelList();});
 
  const modelRow=node('div'),modelStatus=node('small'),modelList=node('select');
  modelRow.className='pcm-ai-model-picker';modelRow.hidden=true;
@@ -50,6 +51,7 @@ export function createAiStitchPanel({session:s,host,isCurrent,onBack,onSave,onAr
  }
  async function refreshConnection(){
   const revision=++connectionRevision;clearModelList();
+  keyHint.textContent='';keyHint.hidden=true;
   expectedSource=undefined;localModels=false;
   urlInput.readOnly=keyInput.readOnly=true;
   urlInput.setAttribute('aria-label','URL');
@@ -71,7 +73,8 @@ export function createAiStitchPanel({session:s,host,isCurrent,onBack,onSave,onAr
     urlInput.readOnly=keyInput.readOnly=false;
     urlInput.value=s.overrides.url??info.url??'';urlInput.placeholder='URL';urlInput.title='本次URL：'+urlInput.value;
     keyInput.title='填写临时密钥，仅用于本次缝合；留空沿用方案密钥';
-    keyInput.placeholder=info.maskedSecret||'密钥（打码）';
+    keyHint.textContent=info.keyHint||'';keyHint.hidden=!info.keyHint||!!keyInput.value;
+    keyInput.placeholder=info.keyHint?'请填写本次密钥':info.maskedSecret||'密钥（打码）';
    }
    fetchModels.disabled=false;s.model??=info.model;modelInput.value=s.model??'';syncModelList();
   }catch(e){if(!disposed&&revision===connectionRevision){urlInput.placeholder='连接读取失败';report(e);}}

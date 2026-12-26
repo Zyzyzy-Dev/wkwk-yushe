@@ -990,6 +990,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   urlInput.setAttribute('aria-label', '本次 API 地址');
   urlInput.placeholder = '留空沿用连接';
   const keyInput = node('input');
+  let manualKeyHint = '';
   keyInput.type = 'password';
   keyInput.autocomplete = 'new-password';
   keyInput.setAttribute('aria-label', '本次 API 密钥');
@@ -998,6 +999,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
     modelRevision++;
     fetchingModels = false;
     modelSelect.hidden = true;
+    if (manualKeyHint) connectionHint.textContent = keyInput.value ? '本次使用手填密钥，原方案和聊天连接保持不变。' : manualKeyHint;
     paintControls();
   });
   const timeoutInput = node('input');
@@ -1029,6 +1031,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   }
   function clearConnection() {
     expectedSource = undefined;
+    manualKeyHint = '';
     localModels = false;
     connectionReady = false;
     connectionNeedsAttention = false;
@@ -1065,11 +1068,12 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
         if (info.localModels) fetchModels.textContent = '酒馆模型';
       } else {
         urlInput.placeholder = info.url || '留空沿用连接';
-        keyInput.placeholder = info.maskedSecret || '留空沿用连接';
+        manualKeyHint = info.keyHint || '';
+        keyInput.placeholder = manualKeyHint ? '请填写本次密钥' : info.maskedSecret || '留空沿用连接';
       }
       connectionReady = true;
-      connectionHint.textContent = info.sourceLabel ? '本次使用 ' + info.sourceLabel + '，不会切换聊天连接。'
-        : info.url ? '本次使用 ' + info.url : '将使用所选连接生成。';
+      connectionHint.textContent = manualKeyHint || (info.sourceLabel ? '本次使用 ' + info.sourceLabel + '，不会切换聊天连接。'
+        : info.url ? '本次使用 ' + info.url : '将使用所选连接生成。');
     } catch (error) {
       if (!disposed && turn === connectionRevision) {
         connectionNeedsAttention = true;
