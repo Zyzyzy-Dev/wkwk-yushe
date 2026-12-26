@@ -53,7 +53,7 @@ function textParts(content) {
 export async function readGenerationText(response, limit, stream = false) {
   let data;
   function fail(name) {
-    const used = data?.usage?.completion_tokens ?? data?.usage?.output_tokens ?? data?.usageMetadata?.candidatesTokenCount;
+    const used = data?.usage?.completion_tokens ?? data?.usage?.output_tokens ?? data?.usage?.tokens?.output_tokens ?? data?.usageMetadata?.candidatesTokenCount;
     const status = response.ok ? '' : 'HTTP ' + response.status + ' · ';
     const error = new Error(status + failures[name]);
     error.name = name;
@@ -83,15 +83,20 @@ export async function readGenerationText(response, limit, stream = false) {
   }
   const choice = data?.choices?.[0];
   const candidate = data?.candidates?.[0];
-  const reason = choice?.finish_reason ?? candidate?.finishReason ?? data?.stop_reason;
+  const reason = choice?.finish_reason ?? candidate?.finishReason ?? data?.stop_reason ?? data?.finish_reason;
   const block = data?.promptFeedback?.blockReason;
   if ((block && block !== 'BLOCK_REASON_UNSPECIFIED') || ['content_filter', 'SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION'].includes(reason)) fail('AiFilter');
   if (reason === 'length' || reason === 'max_tokens' || reason === 'MAX_TOKENS') fail('AiLength');
   if (reason === 'refusal' || choice?.message?.refusal) fail('AiRefusal');
+  if (['ERROR','ERROR_TOXIC','ERROR_LIMIT','ERROR_SERVER','ERROR_USER','ERROR_CHATBOT','ERROR_TIMEOUT'].includes(reason)) fail('AiProvider');
 
   let content;
-  if (choice) content = choice.message?.content ?? choice.text;
+  // 酒馆的 Claude 包装只把首个块放进 choices，原始 content 可能以思考块开头。
+  if (choice && Array.isArray(data.content) && data.content.some(part=>part?.type==='text')) content = data.content;
+  else if (choice && Array.isArray(data.responseContent?.parts)) content = data.responseContent.parts;
+  else if (choice) content = choice.message?.content ?? choice.text;
   else if (candidate) content = candidate.content?.parts;
+  else if (Array.isArray(data?.message?.content)) content = data.message.content;
   else if (Array.isArray(data?.content)) content = data.content;
   else if (data && !Array.isArray(data.choices) && !Array.isArray(data.candidates) && Object.keys(data).length) fail('AiFormat');
   const text = textParts(content);

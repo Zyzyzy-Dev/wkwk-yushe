@@ -1,5 +1,7 @@
 // AI 缝合宿主适配：请求级密钥引用、独立消息、有限取消任务及读盘核验新建。
-import {API_STORE_KEY,normalizeApiProfile,maskApiSecret} from '../features/api/api-manager.js';
+import {secretScope,sourceConfig,supportsIndependentApi} from '../features/api/api-sources.js';
+import {API_STORE_KEY,normalizeApiProfile,normalizeApiAdditional,maskApiSecret} from '../features/api/api-manager.js';
+import {assertSourceAvailable,assertSourceMatch,readSourceConnection,sourceStatusBody,chatModels} from './api-source-switch.js';
 import {clone,createIdentifier} from '../features/preset/core.js';
 import {libraryFingerprint} from '../shared/library-folders.js';
 import {createStitchDeadline,stitchAbortMessage} from '../features/preset/ai-stitch/timeout.js';
@@ -24,7 +26,7 @@ function personaApiStore(extensions){
 }
 function personaApiProfiles(extensions){
  const {profiles,folders}=personaApiStore(extensions),ids=new Set();
- const summary=profiles.map(profile=>{
+ const summary=profiles.filter(supportsIndependentApi).map(profile=>{
   const {id,name}=profile;
   if(typeof id!=='string'||!id||ids.has(id)||typeof name!=='string'||!name)throw Error('API 方案标识或名称无效，请在 API 管理中检查');
   ids.add(id);
@@ -42,51 +44,58 @@ function readNamedProfile(profileId,profileVersion,e,persona){
  if(!matching.length)throw Error('API 方案已删除');
  if(matching.length!==1)throw Error('API 方案标识重复，请在 API 管理中检查');
  const profile=matching[0];
+ if(!supportsIndependentApi(profile))throw Error('此来源或反向代理方案不支持独立调用，未发送请求');
  if(persona){
   const entry=personaProfileVersions.get(profileId);
   if(!entry||entry.version!==profileVersion||entry.fingerprint!==libraryFingerprint(profile))throw Error('API 方案已被修改或所选版本已失效，请刷新方案后重新选择');
  }else if(profileVersions.get(profileId)!==JSON.stringify(profile))throw Error('API方案已被修改，请重新打开面板核对后生成');
  return profile;
 }
-async function connection({profileId,profileVersion},e){
+async function connection({profileId,profileVersion,expectedSource},e){
  const savedPersonaProfile=Boolean(profileId)&&profileVersion!==undefined;
  const profile=profileId?clone(readNamedProfile(profileId,profileVersion,e,savedPersonaProfile)):null;
  const version=await json('/version',undefined,e.script);
  // Only claim the upstream contract actually inspected. Derivative backends need a separate adapter.
  const match=/^1\.(\d+)\./.exec(String(version.pkgVersion||''));
  if(!match||Number(match[1])<18||version.agent&&!String(version.agent).includes('SillyTavern'))throw Error('独立密钥调用需要已核验的普通 ST 1.18+ 接口；此宿主/TT 尚未验证，未切换连接');
- let config;
- if(profile)config={...normalizeApiProfile(profile),savedPersonaProfile};
- else {
-  if(e.script.main_api!=='openai')throw Error('当前连接不是聊天补全；未切换到其他连接');
-  const s=clone(e.openai.oai_settings),source=s.chat_completion_source;
-  if(s.reverse_proxy)throw Error('当前反向代理凭据路径未验证，请选择已有 custom 方案');
-  config={source,model:s[{custom:'custom_model',openai:'openai_model',openrouter:'openrouter_model'}[source]],connection:{custom_url:s.custom_url},additional:source==='custom'?{custom_include_body:s.custom_include_body,custom_exclude_body:s.custom_exclude_body,custom_include_headers:s.custom_include_headers}:{}};
+ if(!profile&&e.script.main_api!=='openai')throw Error('当前连接不是聊天补全；未切换到其他连接');
+ const settings=e.openai.oai_settings;
+ const source=profile?(profile.source||'custom'):settings.chat_completion_source;
+ if(expectedSource!==undefined&&expectedSource!==source)throw Error('聊天补全来源已变化，请重新选择并核对方案，未发送请求');
+ assertSourceAvailable(source);
+ const adapter=sourceConfig(source);
+ const config=profile?{...normalizeApiProfile(profile),savedPersonaProfile}:{
+  source,model:settings[adapter.model],connection:readSourceConnection(e.openai,source),
+  ...(source==='custom'?{additional:normalizeApiAdditional(settings)}:{}),
+ };
+ if(!supportsIndependentApi(config))throw Error('反向代理暂不支持独立调用，请选择直连方案');
+ const key=secretScope(source,config.connection);
+ const keys=key?await json('/api/secrets/read',{},e.script):{};
+ // 核对等待期间的方案修改。只使用本方案引用的密钥，不调用切换接口。
+ if(profile)readNamedProfile(profileId,profileVersion,e,savedPersonaProfile);
+ else if(e.script.main_api!=='openai'||source!==e.openai.oai_settings.chat_completion_source)throw Error('酒馆当前连接已变化，请重新选择');
+ if(source!=='custom'&&adapter.fields.length)assertSourceMatch(e.openai,config,'model');
+ if(source==='azure_openai'&&!config.connection.azure_api_version)throw Error('请先在酒馆设置 Azure API 版本并重新保存方案');
+ if(!key){
+  if(source!=='pollinations'||Number(match[1])<19)throw Error('当前酒馆不支持此来源的匿名调用');
+  return {...config,maskedSecret:''};
  }
- const key={custom:'api_key_custom',openai:'api_key_openai',openrouter:'api_key_openrouter'}[config.source];if(!key)throw Error('此 provider 尚未验证独立请求；未自动更换模型');
- const keys=await json('/api/secrets/read',{},e.script);
  const list=keys?.[key];
- if(savedPersonaProfile){
-  // A refresh or an API Manager edit may finish while the server reads the vault.
-  readNamedProfile(profileId,profileVersion,e,true);
-  if(!keys||typeof keys!=='object'||Array.isArray(keys)||list!=null&&!Array.isArray(list))throw Error('当前后端未提供多密钥引用接口');
-  if(!config.secretId){
-   if(list?.some(item=>item.id===NO_CUSTOM_SECRET))throw Error('密钥库存在无密钥占位冲突，请在 API 管理中检查');
-   config.secretId=NO_CUSTOM_SECRET;
-   config.maskedSecret='';
-   return config;
-  }
+ if(!keys||typeof keys!=='object'||Array.isArray(keys)||list!=null&&!Array.isArray(list))throw Error('当前后端未提供多密钥引用接口');
+ if(!profile)config.secretId=list?.find(k=>k.active)?.id;
+ if(source==='custom'&&!config.secretId&&(profile||!list?.length)){
+  if(list?.some(item=>item.id===NO_CUSTOM_SECRET))throw Error('密钥库存在无密钥占位冲突，请在 API 管理中检查');
+  return {...config,secretId:NO_CUSTOM_SECRET,maskedSecret:''};
  }
- if(!savedPersonaProfile&&!Array.isArray(list))throw Error('当前后端未提供多密钥引用接口');
- config.secretId=profileId?config.secretId:list.find(k=>k.active)?.id;
  const secret=config.secretId&&list?.find(k=>k.id===config.secretId);
- if(!secret)throw Error(savedPersonaProfile?'方案引用的密钥已不存在，请在 API 管理中重新保存方案':'方案密钥不存在或当前连接没有活动密钥；未使用其他密钥');
- config.maskedSecret=maskApiSecret(secret.value);
- return config;
+ if(!secret)throw Error(profile?'方案引用的密钥已不存在，请在 API 管理中重新保存方案':'当前连接没有活动密钥，未使用其他密钥');
+ // ST 1.18–1.19 的 Vertex 身份验证只读该来源的活动密钥，忽略请求级 secret_id。
+ if(source==='vertexai'&&!secret.active)throw Error('Vertex AI 只能使用酒馆中该来源当前启用的密钥。所选方案密钥不一致，未发送请求');
+ return {...config,maskedSecret:maskApiSecret(secret.value)};
 }
-function requestBody(config,messages,overrides,lib){
+function requestBody(config,messages,overrides,lib,outputTokens){
  const parseYaml=text=>lib.yaml.parse(text);
- return applyStitchOverrides(buildIndependentRequest(config,messages,parseYaml),overrides,parseYaml,config.savedPersonaProfile);
+ return applyStitchOverrides(buildIndependentRequest(config,messages,parseYaml,outputTokens),overrides,parseYaml,config.savedPersonaProfile);
 }
 async function persistence(e){
  if(store)return store;
@@ -100,15 +109,28 @@ export async function handleAiStitch(method,payload={}){
  if(method==='persona-api-profiles')return personaApiProfiles(await importExtensions());
  const e=await env().catch(error=>{if(method==='ai-stitch-create')error.name='StitchNotWritten';throw error;});
  if(method==='ai-stitch-presets')return Array.isArray(e.openai.openai_setting_names)?[...e.openai.openai_setting_names]:Object.keys(e.openai.openai_setting_names||{});
- if(method==='ai-stitch-connections')return [{id:'',name:'酒馆当前连接'},...(e.extensions.extension_settings[API_STORE_KEY]?.profiles||[]).map(p=>{profileVersions.set(p.id,JSON.stringify(p));return {id:p.id,name:p.name};})];
+ if(method==='ai-stitch-connections')return [{id:'',name:'酒馆当前连接'},...(e.extensions.extension_settings[API_STORE_KEY]?.profiles||[]).filter(supportsIndependentApi).map(p=>{profileVersions.set(p.id,JSON.stringify(p));return {id:p.id,name:p.name};})];
  if(method==='ai-stitch-connection'||method==='ai-stitch-models'){
   const config=await connection(payload,e);
-  if(method==='ai-stitch-connection')return {url:config.connection.custom_url||({openai:'https://api.openai.com/v1',openrouter:'https://openrouter.ai/api/v1'}[config.source]),maskedSecret:config.maskedSecret,model:config.model};
-  const body=requestBody(config,[],payload.overrides,e.lib);
-  const response=await json('/api/backends/chat-completions/status',{chat_completion_source:body.chat_completion_source,custom_url:body.custom_url,secret_id:body.secret_id,custom_include_headers:body.custom_include_headers},e.script);
+  const adapter=sourceConfig(config.source);
+  // Azure 的 status 会实际发送生成探测。这里与无模型查询接口的来源一样只读取酒馆列表。
+  const localModels=!adapter.discover||config.source==='azure_openai';
+  if(method==='ai-stitch-connection')return {
+   source:config.source,url:config.connection.custom_url||'',sourceLabel:config.source==='custom'?'':adapter.label,localModels,
+   maskedSecret:config.maskedSecret,model:config.model,
+  };
+  if(config.source!=='custom'&&(payload.overrides?.url!==undefined||payload.overrides?.key!==undefined))throw Error('只有自定义来源允许临时修改地址或密钥');
+  if(localModels){
+   const options=globalThis.document?.querySelector(adapter.selector)?.options||[];
+   return [...new Set([config.model,...Array.from(options,o=>o.value)].filter(Boolean))];
+  }
+  const body=config.source==='custom'?requestBody(config,[],payload.overrides,e.lib):config.connection;
+  const status=sourceStatusBody(config.source,body,config.connection,config.secretId);
+  const response=await json('/api/backends/chat-completions/status',status,e.script);
   const models=response.data??response.models;
   if(response.error||!Array.isArray(models))throw Error('未取得模型列表，请重试或手动填写模型名称');
-  return [...new Set(models.map(m=>typeof m==='string'?m:m?.id).filter(m=>typeof m==='string'&&m.length>0&&m.length<=500))].sort();
+  const entries=models.map(m=>typeof m==='string'?{id:m}:m).filter(m=>typeof m?.id==='string'&&m.id.length>0&&m.id.length<=500);
+  return [...new Set(chatModels(config.source,entries).map(m=>m.id))].sort();
  }
  if(method==='ai-stitch-verify')return (await persistence(e)).verify(payload.id);
  if(method==='ai-stitch-create'){
@@ -131,8 +153,8 @@ export async function handleAiStitch(method,payload={}){
    const config=await connection(payload,e);if(controller.signal.aborted)throw Error('已取消生成');
    if(payload.model!==undefined){if(typeof payload.model!=='string'||!payload.model.trim()||payload.model.length>500||/[\r\n\0]/.test(payload.model))throw Error('请输入有效模型名称');config.model=payload.model.trim();}
    const messages=persona?personaDraftMessages(input):[{role:'system',content:STITCH_INSTRUCTIONS},{role:'user',content:JSON.stringify(stitchContext(input))}];
-   const body=requestBody(config,messages,payload.overrides,e.lib);
-   const outputTokens=payload.outputTokens??(persona?8192:16384);if(!Number.isInteger(outputTokens)||outputTokens<1024||outputTokens>131072)throw Error('输出上限必须为1024–131072之间的整数tokens');body.max_tokens=outputTokens;
+   const outputTokens=payload.outputTokens??(persona?8192:16384);if(!Number.isInteger(outputTokens)||outputTokens<1024||outputTokens>131072)throw Error('输出上限必须为1024–131072之间的整数tokens');
+   const body=requestBody(config,messages,payload.overrides,e.lib,outputTokens);
    body.stream=!persona && payload.stream===true;
    const response=await fetch('/api/backends/chat-completions/generate',{
     method:'POST',headers:e.script.getRequestHeaders(),body:JSON.stringify(body),signal:controller.signal,

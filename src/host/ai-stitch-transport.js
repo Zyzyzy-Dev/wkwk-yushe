@@ -1,17 +1,35 @@
 // AI 缝合的独立请求，不读取密钥明文，不修改活动连接。
 import { clone } from '../features/preset/core.js';
+import {connectionFields, secretScope, sourceConfig, supportsIndependentApi} from '../features/api/api-sources.js';
 // SillyTavern treats an absent ID as the active key and a nonmatching ID as empty.
 // Native vault IDs are UUIDs, so this value cannot be assigned to a new vault entry.
 export const NO_CUSTOM_SECRET='wkwk-yushe:no-custom-secret';
 const protectedFields=new Set(['messages','model','stream','max_tokens','max_completion_tokens','prompt','tools','tool_choice','functions','function_call','n','secret_id','chat_completion_source','custom_url','reverse_proxy','proxy_password','__proto__','constructor','prototype']);
 const headerName=/^[!#$%&'*+.^_`|~0-9a-z-]+$/i;
 const routingHeader=/^(?:host|cookie2?|proxy-.+|forwarded|via|x-forwarded(?:-.+)?|x-original(?:-.+)?|x-rewrite(?:-.+)?|connection|transfer-encoding|content-length|upgrade|te|trailer)$/i;
-export function buildIndependentRequest(config, messages, parseYaml=JSON.parse) {
+export function buildIndependentRequest(config, messages, parseYaml=JSON.parse, outputTokens=6000) {
  const {source,model,secretId,savedPersonaProfile}=config;
- if(!['custom','openai','openrouter'].includes(source))throw Error('此连接来源尚未验证独立调用；请使用 custom、OpenAI 或 OpenRouter');
- if(!model||!secretId)throw Error('连接缺少模型或密钥引用');
- const body={chat_completion_source:source,model,secret_id:secretId,messages:clone(messages),stream:false,max_tokens:6000,temperature:0.2};
- if(source==='custom')body.custom_url=config.connection.custom_url;
+ if(!sourceConfig(source)||!supportsIndependentApi(config))throw Error('此连接来源或反向代理不支持独立调用');
+ const key=secretScope(source,config.connection);
+ if(!model||(key&&!secretId))throw Error('连接缺少模型或密钥引用');
+ const body={chat_completion_source:source,model,messages:clone(messages),stream:false,max_tokens:outputTokens,temperature:0.2};
+ if(key)body.secret_id=secretId;
+ if(source!=='custom'){
+  Object.assign(body,connectionFields(source,config.connection));
+  if(['claude','makersuite','vertexai'].includes(source))body.use_sysprompt=true;
+  if(source==='openrouter'&&model==='OR_Website')body.model=null;
+  // 对齐酒馆按来源和模型选择的输出上限字段，不读取或套用聊天预设。
+  const nativeModel=source==='openrouter'?model.replace(/^openai\//,''):model;
+  if(['openai','azure_openai','openrouter'].includes(source)&&/^(?:o[134](?:-|$)|gpt-5|gpt-6-astra)/.test(nativeModel)){
+   body.max_completion_tokens=outputTokens;
+   delete body.max_tokens;
+   delete body.temperature;
+   if(/^o1(?:-|$)/.test(nativeModel))for(const message of body.messages)if(message.role==='system')message.role='user';
+  }
+  if(/claude-(fable|opus-5|sonnet-5)/.test(model)||(source==='moonshot'&&/kimi-k2\.5/.test(model)))delete body.temperature;
+  return body;
+ }
+ body.custom_url=config.connection.custom_url;
  for(const [key,value] of Object.entries(config.additional||{})) {
   if(value===null||value===undefined||value==='')continue;
   if(typeof value!=='string')throw Error('附加参数结构无效');

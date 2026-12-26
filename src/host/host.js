@@ -26,6 +26,8 @@ import { createIdentifier } from '../features/preset/core.js';
 import {validateLibraryFolders,moveLibraryItems,removeLibraryFolder,libraryFingerprint} from '../shared/library-folders.js';
 import { normalizeWorkbenchBook } from '../features/worldbook/worldbook-workbench.js';
 import { createWorkbenchSaveIO } from './worldbook-persistence.js';
+import { sourceConfig, secretScope } from '../features/api/api-sources.js';
+import { readSourceConnection, assertSourceMatch, assertSourceAvailable, sourceStatusBody, syncSourceForm, notifySource, refreshSourceFlags, chatModels } from './api-source-switch.js';
 import { API_STORE_KEY, API_ADDITIONAL_FIELDS, normalizeApiAdditional, normalizeApiProfile, planApiSwitch, readNativeApiProfiles, maskApiSecret } from '../features/api/api-manager.js';
 
 // Track native worldbook writes from module startup, not only after a workbench window opens.
@@ -220,7 +222,7 @@ async function handleRequest(method, payload, controller) {
     if (!snapshot) throw new Error('绑定快照已删除，请取消绑定后重试');
     return applyLinkedSnapshot(env, snapshot, {...payload, contextKey:snapshotContext(env).key}, false);
   });
-  if (method.startsWith('api-manager-')) return snapshotSerial(() => handleApiManagerRequest(method, payload || {}), !['api-manager-native-list','api-manager-list','api-manager-links','api-manager-models','api-manager-preflight'].includes(method));
+  if (method.startsWith('api-manager-')) return snapshotSerial(() => handleApiManagerRequest(method, payload || {}), !['api-manager-source-options','api-manager-native-list','api-manager-list','api-manager-links','api-manager-models','api-manager-preflight'].includes(method));
   if (method === 'workbench-read-worldbook' || method === 'workbench-save-worldbook') {
     // Share the resource queue with snapshot writes so the two features cannot overwrite each other.
     return snapshotSerial(() => handleWorkbenchWorldbook(method, payload || {}));
@@ -298,7 +300,7 @@ async function handleApiManagerRequest(method, payload) {
   const settings = openai.oai_settings;
   const store = extensions.extension_settings[API_STORE_KEY] ?? { version: 1, profiles: [] };
   if (store.version !== 1 || !Array.isArray(store.profiles)) throw new Error('API 方案库格式不受支持，请更新插件');
-  const key = 'api_key_custom';
+  let key = 'api_key_custom';
   const post = async (action, body) => {
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 8000);
     try {
@@ -307,13 +309,14 @@ async function handleApiManagerRequest(method, payload) {
       return action === 'read' || action === 'write' ? await response.json() : null;
     } finally { clearTimeout(timer); }
   };
-  const readKeys = async () => {
-    const state = await post('read', {});
-    const list = state[key];
+  const scopedKeys = (state, scope) => {
+    if (!scope) return [];
+    const list = state[scope];
     if (list != null && !Array.isArray(list)) throw new Error('当前酒馆不支持多密钥管理，请升级酒馆');
     // Never return the value field: it may be unmasked when the server allows key exposure.
     return (list || []).map(item => ({ id: item.id, label: item.label, active: !!item.active, masked: maskApiSecret(item.value) }));
   };
+  const readKeys = async () => key ? scopedKeys(await post('read', {}),key) : [];
   const activeId = list => list.find(item => item.active)?.id || '';
   let generationLocked = false;
   const idle = () => {
@@ -328,7 +331,7 @@ async function handleApiManagerRequest(method, payload) {
   const unlockGeneration = () => { if (generationLocked) { script.setSendButtonState(false); generationLocked = false; } };
   const ready = () => {
     idle();
-    if (script.main_api !== 'openai' || settings.chat_completion_source !== 'custom') throw new Error('第一版支持自定义兼容 API，请先在酒馆选择“聊天补全 → 自定义（兼容 OpenAI）”');
+    if (script.main_api !== 'openai') throw new Error('请先在酒馆将 API 类型选为「聊天补全」');
   };
   const rotate = async id => {
     await post('rotate', { key, id });
@@ -361,7 +364,21 @@ async function handleApiManagerRequest(method, payload) {
     for(const key of ['quickReply','floating']) if(typeof payload[key]==='boolean')next[key]=payload[key];
     extensions.extension_settings.preset_compare_api_entries=next;script.saveSettingsDebounced();apiEntrySync?.(next);return next;
   }
-  const current = keys => ({ source: settings.chat_completion_source, model: settings.custom_model || '', connection: { custom_url: settings.custom_url || '' }, additional: normalizeApiAdditional(settings), secretId: activeId(keys) });
+  const current = state => {
+    const source = settings.chat_completion_source, config = sourceConfig(source);
+    assertSourceAvailable(source);
+    const connection = readSourceConnection(openai,source);
+    return {source,model:settings[config.model] || '',connection,
+      ...(source === 'custom' ? {additional:normalizeApiAdditional(settings)} : {}),
+      secretId:activeId(scopedKeys(state,secretScope(source,connection)))};
+  };
+  if (method === 'api-manager-source-options') {
+    const profile = normalizeApiProfile(store.profiles.find(item=>item.id===payload.id));
+    assertSourceMatch(openai,profile,'model');
+    key = secretScope(profile.source,profile.connection);
+    const control = document.querySelector(sourceConfig(profile.source).selector);
+    return {keys:await readKeys(), models:Array.from(control?.options || [],o=>o.value).filter(Boolean)};
+  }
   if (method === 'api-manager-models') {
     const profile = normalizeApiProfile({ name: '模型查询', model: 'query', connection: { custom_url: payload.url } });
     const body = { chat_completion_source: 'openai', reverse_proxy: profile.connection.custom_url, proxy_password: String(payload.newSecret || ''), custom_include_headers: payload.additional === undefined ? '' : normalizeApiAdditional(payload.additional).custom_include_headers };
@@ -409,11 +426,22 @@ async function handleApiManagerRequest(method, payload) {
     return {folders,verified,removedIds:removal?[...removal.removed]:[]};
   }
   if (method === 'api-manager-list') {
-    const keys = await readKeys();
-    return { folders:clone(store.folders||[]), preferences: clone(extensions.extension_settings.preset_compare_api_entries || {}), profiles: clone(store.profiles), activeIds:store.profiles.filter(profile=>isApiProfileActive(profile,current(keys))).map(profile=>profile.id), links:clone(extensions.extension_settings[API_BINDINGS_KEY] || []), keys, current: current(keys), supported: script.main_api === 'openai' && settings.chat_completion_source === 'custom' };
+    const state = await post('read', {});
+    let active, reason;
+    if (script.main_api === 'openai') {
+      try { active = current(state); } catch (error) { reason = error.message; }
+    } else reason = '请先在酒馆选择「聊天补全」';
+    return {folders:clone(store.folders||[]), preferences:clone(extensions.extension_settings.preset_compare_api_entries || {}),
+      profiles:clone(store.profiles), activeIds:store.profiles.filter(p=>isApiProfileActive(p,active)).map(p=>p.id),
+      links:clone(extensions.extension_settings[API_BINDINGS_KEY] || []), keys:scopedKeys(state,'api_key_custom'),
+      current:active, supported:!!active, reason};
   }
   if (method === 'api-manager-native-list' || method === 'api-manager-native-import') {
-    const entries = readNativeApiProfiles(extensions.extension_settings.connectionManager?.profiles ?? [], await readKeys());
+    const state = await post('read', {});
+    const entries = readNativeApiProfiles(extensions.extension_settings.connectionManager?.profiles ?? [], state, source=>{
+      assertSourceAvailable(source);
+      return readSourceConnection(openai,source);
+    });
     if (method === 'api-manager-native-list') return entries;
     if (!Array.isArray(payload.ids) || !payload.ids.length || payload.ids.length > 500) throw new Error('请选择要导入的酒馆方案（最多 500 个）');
     const selected = [...new Set(payload.ids)].map(id => {
@@ -433,9 +461,16 @@ async function handleApiManagerRequest(method, payload) {
   }
   if (method === 'api-manager-save') {
     idle();
-    const keys = await readKeys();
+    const state = await post('read', {});
     if (payload.capture) ready();
-    const profile = normalizeApiProfile(payload.capture ? { ...current(keys), name: payload.name, id: payload.id } : payload.profile);
+    const profile = normalizeApiProfile(payload.capture ? { ...current(state), name: payload.name, id: payload.id } : payload.profile);
+    key = secretScope(profile.source,profile.connection);
+    if (profile.source !== 'custom') {
+      assertSourceMatch(openai,profile,'both');
+      if (payload.newSecret?.trim()) throw Error('非自定义来源请先在酒馆保存密钥');
+      if (key && !profile.secretId) throw Error('该来源还没有活动密钥，请先在酒馆连接后再保存');
+    }
+    const keys = scopedKeys(state,key);
     if (!payload.newSecret?.trim() && profile.secretId && !keys.some(item => item.id === profile.secretId)) throw new Error('所选密钥已不存在，请重新选择');
     if (store.profiles.length >= 500 && !store.profiles.some(item => item.id === profile.id)) throw new Error('最多保存 500 个 API 方案');
     // New keys go only to the native vault. Restore its previous active key before saving the profile.
@@ -463,17 +498,21 @@ async function handleApiManagerRequest(method, payload) {
   }
   if (method === 'api-manager-apply' || method === 'api-manager-preflight') {
     ready();
-    const profile = store.profiles.find(item => item.id === payload.id);
-    if (!profile) throw new Error('API 方案不存在，请刷新列表');
+    const saved = store.profiles.find(item => item.id === payload.id);
+    if (!saved) throw new Error('API 方案不存在，请刷新列表');
+    const profile = normalizeApiProfile(saved);
     const plan = planApiSwitch(settings, profile, payload.mode);
+    const {source} = profile, changed = source !== settings.chat_completion_source;
+    key = plan.secretKey;
+    assertSourceMatch(openai,profile,payload.mode);
     const before = clone(settings), keys = await readKeys();
     let previous = activeId(keys), target = plan.secretId;
     if (target !== null && keys.length && !previous) throw new Error('原生密钥库没有活动密钥，请先在酒馆密钥管理器选择一个');
     if (target && !keys.some(item => item.id === target)) throw new Error('方案引用的密钥已被删除或不属于当前酒馆，请编辑方案重新选择');
     ready();
     if (JSON.stringify(settings) !== JSON.stringify(before)) throw new Error('酒馆设置已变化，请重试');
-    if (payload.mode !== 'model' && String(document.querySelector('#api_key_custom')?.value || '').trim()) throw new Error('原生 API 密钥输入框有未保存内容，请先保存或清空后再切换');
-    if (payload.mode !== 'model' && before.custom_url !== plan.patch.custom_url && !Object.hasOwn(plan.patch, 'custom_include_headers') && String(settings.custom_include_headers || '').trim()) throw new Error('当前连接使用自定义请求头。目标旧方案未保存附加参数，请先编辑该方案的附加参数后再跨地址切换');
+    assertSourceMatch(openai,profile,payload.mode);
+    if (source === 'custom' && payload.mode !== 'model' && before.custom_url !== plan.patch.custom_url && !Object.hasOwn(plan.patch, 'custom_include_headers') && String(settings.custom_include_headers || '').trim()) throw new Error('当前连接使用自定义请求头。目标旧方案未保存附加参数，请先编辑该方案的附加参数后再跨地址切换');
     if (method === 'api-manager-preflight') return true;
     // Abort pending native model discovery before it can choose a default model on response.
     const previousStatus = script.online_status;
@@ -491,43 +530,50 @@ async function handleApiManagerRequest(method, payload) {
       }
       ready();
       if (JSON.stringify(settings) !== JSON.stringify(before)) throw new Error('切换期间酒馆设置已被外部修改，未覆盖新设置');
+      assertSourceMatch(openai,profile,payload.mode);
       Object.assign(settings, plan.patch);
       fieldsApplied = true;
+      syncSourceForm(openai,source,changed);
       // Assign DOM values without input/change: those events can reapply presets or clamp generation parameters.
       for (const [field, selector] of [['custom_url', '#custom_api_url_text'], ['custom_model', '#custom_model_id'], ...API_ADDITIONAL_FIELDS.map(key => [key, '#'+key])]) {
         if (Object.hasOwn(plan.patch, field)) { const control = document.querySelector(selector); if (control) control.value = settings[field]; }
       }
-      if (payload.mode !== 'model') {
-        if (Array.isArray(openai.model_list)) openai.model_list.splice(0);
+      if (payload.mode !== 'model' && Array.isArray(openai.model_list)) openai.model_list.splice(0);
+      if (source === 'custom' && payload.mode !== 'model') {
         for (const select of document.querySelectorAll('.model_custom_select')) select.replaceChildren(new Option(settings.custom_model, settings.custom_model, true, true));
-      } else {
+      } else if (source === 'custom') {
         for (const select of document.querySelectorAll('.model_custom_select')) {
           if (![...select.options].some(option => option.value === settings.custom_model)) select.append(new Option(settings.custom_model, settings.custom_model));
           if (select.tagName === 'SELECT') select.value = settings.custom_model;
         }
       }
       script.saveSettingsDebounced();
+      const applied = JSON.stringify(settings), connectionKey = target === null ? previous : target;
+      if (changed || source !== 'custom') notifySource(openai,script,changed,payload.mode !== 'api');
+      if (script.main_api !== 'openai' || JSON.stringify(settings) !== applied) return { mode:payload.mode, connection:{ok:false,message:'连接已被外部修改，请刷新核对'} };
       // Check the new connection once without native model-selection events or preset reapplication.
       // A network failure does not undo the user's successful configuration switch.
-      const applied = JSON.stringify(settings), connectionKey = target === null ? previous : target;
+      const body = sourceStatusBody(source, settings, profile.connection, connectionKey);
       const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000);
       let connection, discoveredModels;
-      try {
+      if (!body) {
+        clearTimeout(timer);
+        connection = {ok:true, message:'未发送连接检查，可在酒馆中发送测试消息验证', status:'未验证，请发送测试消息'};
+      } else try {
         const response = await fetch('/api/backends/chat-completions/status', {
           method: 'POST', headers: script.getRequestHeaders(), signal: controller.signal, cache: 'no-cache',
-          body: JSON.stringify({ chat_completion_source: 'custom', custom_url: settings.custom_url,
-            custom_include_headers: settings.custom_include_headers || '', secret_id: connectionKey || undefined }),
+          body: JSON.stringify(body),
         });
         if (!response.ok) throw new Error('连接检查失败（'+response.status+'），请检查地址和密钥');
         const result = await response.json();
         if (!result || result.error) throw new Error('连接检查失败，请检查地址和密钥');
         if (Array.isArray(result.data)) {
           const seen = new Set();
-          discoveredModels = result.data.flatMap(model => {
+          discoveredModels = chatModels(source, result.data.flatMap(model => {
             const item = typeof model === 'string' ? { id: model } : model;
             if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id)) return [];
             seen.add(item.id); return [{ ...item }];
-          });
+          }));
         }
         connection = result.bypass ? { ok: true, message: '已执行连接，服务端跳过验证', status: 'Status check bypassed' }
           : { ok: true, message: '连接检查通过', status: '有效的' };
@@ -551,12 +597,17 @@ async function handleApiManagerRequest(method, payload) {
                 openai.model_list.splice(0);
                 for (const model of discoveredModels) openai.model_list.push(model);
               }
-              const ids = [...new Set([settings.custom_model || '', ...discoveredModels.map(model => model.id)])];
-              for (const select of document.querySelectorAll('.model_custom_select')) {
-                select.replaceChildren();
-                // The native class is shared by SELECT and DATALIST; only SELECT has add()/value.
-                for (const id of ids) select.append(new Option(id || 'None', id, false, id === (settings.custom_model || '')));
-                if (select.tagName === 'SELECT') select.value = settings.custom_model || '';
+              if (source !== 'custom') {
+                syncSourceForm(openai,source,false,discoveredModels);
+                refreshSourceFlags(openai);
+              } else {
+                const ids = [...new Set([settings.custom_model || '', ...discoveredModels.map(model => model.id)])];
+                for (const select of document.querySelectorAll('.model_custom_select')) {
+                  select.replaceChildren();
+                  // The native class is shared by SELECT and DATALIST; only SELECT has add()/value.
+                  for (const id of ids) select.append(new Option(id || 'None', id, false, id === (settings.custom_model || '')));
+                  if (select.tagName === 'SELECT') select.value = settings.custom_model || '';
+                }
               }
             }
           } catch {
@@ -577,6 +628,9 @@ async function handleApiManagerRequest(method, payload) {
       if (fieldsApplied) for (const [field, value] of Object.entries(plan.patch)) if (settings[field] === value) settings[field] = before[field];
       for (const [field, selector] of [['custom_url', '#custom_api_url_text'], ['custom_model', '#custom_model_id'], ...API_ADDITIONAL_FIELDS.map(key => [key, '#'+key])]) {
         const control = document.querySelector(selector); if (control && Object.hasOwn(plan.patch, field)) control.value = settings[field];
+      }
+      if (fieldsApplied && settings.chat_completion_source === before.chat_completion_source) {
+        try { syncSourceForm(openai,before.chat_completion_source,changed); } catch {}
       }
       if (target && target !== previous) {
         try {
@@ -2430,7 +2484,7 @@ async function installApiQuickCommand() {
     },
     namedArgumentList: [SlashCommandNamedArgument.fromProps({ name: 'mode', description: 'api 仅切 API / model 仅切模型 / both 两者', typeList: [ARGUMENT_TYPE.STRING], defaultValue: 'both' })],
     unnamedArgumentList: [SlashCommandArgument.fromProps({ description: '酒馆盒子 API 方案 ID', typeList: [ARGUMENT_TYPE.STRING], isRequired: true })],
-    helpString: '切换酒馆盒子的自定义兼容 API 方案，保留预设、正则、世界书及生成参数。可用于原生快速回复按钮。',
+    helpString: '切换酒馆盒子的聊天补全 API 方案，保留预设、正则、世界书及生成参数。可用于原生快速回复按钮。',
   }));
 }
 

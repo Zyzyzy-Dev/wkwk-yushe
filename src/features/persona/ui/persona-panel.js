@@ -936,12 +936,13 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   materialPicker.element.insertBefore(referenceCheck, referenceModeField);
   const apiRow = node('div', 'pcm-persona-api');
   const apiProfile = node('select');
+  let expectedSource, localModels = false;
   apiProfile.setAttribute('aria-label', 'API 方案');
   apiProfile.addEventListener('change', () => void refreshConnection());
   const refreshProfilesButton = button('刷新方案', refreshProfiles);
   function selectedConnection() {
     const option = apiProfile.selectedOptions[0];
-    return option.value ? {profileId: option.value, profileVersion: option.dataset.version} : {profileId: ''};
+    return {profileId: option.value, profileVersion: option.dataset.version, expectedSource};
   }
   const modelInput = node('input');
   modelInput.setAttribute('aria-label', '本次模型');
@@ -968,7 +969,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
       modelSelect.replaceChildren(new Option('选择模型', ''), ...models.map(id => new Option(id, id)));
       modelSelect.value = modelInput.value;
       modelSelect.hidden = !models.length;
-      connectionHint.textContent = models.length ? '已拉取 ' + models.length + ' 个模型，可直接下拉选择。' : '没有返回模型，请手动填写。';
+      connectionHint.textContent = models.length ? (localModels ? '酒馆列表有 ' : '已拉取 ') + models.length + ' 个模型，可直接下拉选择。' : '没有返回模型，请手动填写。';
     } catch (error) {
       if (!disposed && turn === modelRevision) connectionHint.textContent = '拉取失败：' + error.message;
     } finally {
@@ -1012,9 +1013,11 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   outputInput.value = '8192';
   outputInput.setAttribute('aria-label', '输出上限');
   const connectionFields = node('div', 'pcm-persona-api');
-  connectionFields.append(field('本次 API 地址', urlInput), field('本次密钥', keyInput), field('等待时间（分钟）', timeoutInput), field('输出上限（tokens）', outputInput));
+  const addressField = field('本次 API 地址', urlInput);
+  connectionFields.append(addressField, field('本次密钥', keyInput), field('等待时间（分钟）', timeoutInput), field('输出上限（tokens）', outputInput));
   connectionSettings.append(connectionFields);
   function overrides() {
+    if (urlInput.readOnly) return {};
     return {
       ...urlInput.value.trim() ? {
         url: urlInput.value.trim()
@@ -1025,6 +1028,8 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
     };
   }
   function clearConnection() {
+    expectedSource = undefined;
+    localModels = false;
     connectionReady = false;
     connectionNeedsAttention = false;
     fetchingModels = false;
@@ -1033,6 +1038,10 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
     modelSelect.replaceChildren();
     urlInput.value = '';
     keyInput.value = '';
+    urlInput.readOnly = keyInput.readOnly = false;
+    addressField.firstChild.textContent = '本次 API 地址';
+    urlInput.setAttribute('aria-label', '本次 API 地址');
+    fetchModels.textContent = '拉取模型';
     modelInput.value = '';
     urlInput.placeholder = keyInput.placeholder = '留空沿用连接';
     paintControls();
@@ -1044,11 +1053,23 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
     try {
       const info = await host.request('ai-stitch-connection', selectedConnection());
       if (disposed || turn !== connectionRevision) return;
+      expectedSource = info.source;
+      localModels = info.localModels;
       modelInput.value = info.model || '';
-      urlInput.placeholder = info.url || '留空沿用连接';
-      keyInput.placeholder = info.maskedSecret || '留空沿用连接';
+      if (info.sourceLabel) {
+        urlInput.readOnly = keyInput.readOnly = true;
+        addressField.firstChild.textContent = '聊天补全来源';
+        urlInput.setAttribute('aria-label', '聊天补全来源');
+        urlInput.value = info.sourceLabel;
+        keyInput.placeholder = info.maskedSecret || '匿名连接';
+        if (info.localModels) fetchModels.textContent = '酒馆模型';
+      } else {
+        urlInput.placeholder = info.url || '留空沿用连接';
+        keyInput.placeholder = info.maskedSecret || '留空沿用连接';
+      }
       connectionReady = true;
-      connectionHint.textContent = info.url ? '本次使用 ' + info.url : '将使用所选连接生成。';
+      connectionHint.textContent = info.sourceLabel ? '本次使用 ' + info.sourceLabel + '，不会切换聊天连接。'
+        : info.url ? '本次使用 ' + info.url : '将使用所选连接生成。';
     } catch (error) {
       if (!disposed && turn === connectionRevision) {
         connectionNeedsAttention = true;

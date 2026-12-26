@@ -25,7 +25,7 @@ export function createAiStitchPanel({session:s,host,isCurrent,onBack,onSave,onAr
  root.append(head);
  const select=node('select');select.setAttribute('aria-label','AI 来源');select.addEventListener('change',()=>{s.profileId=select.value;s.model=undefined;s.overrides={};void refreshConnection();});
  const apiRow=node('div');apiRow.className='pcm-ai-api-row';apiRow.append(node('span','API:'),select);controls.append(apiRow);
- let connectionRevision=0,modelRevision=0;s.overrides??={};
+ let connectionRevision=0,modelRevision=0,expectedSource,localModels=false;s.overrides??={};
  const connectionInfo=node('div'),urlInput=node('input'),keyInput=node('input');connectionInfo.className='pcm-ai-connection';
  for(const [input,label] of [[urlInput,'URL'],[keyInput,'密钥（打码）']]){input.placeholder=label;input.setAttribute('aria-label',label);connectionInfo.append(input);}
  keyInput.type='password';keyInput.autocomplete='new-password';keyInput.value=s.overrides.key||'';
@@ -50,25 +50,42 @@ export function createAiStitchPanel({session:s,host,isCurrent,onBack,onSave,onAr
  }
  async function refreshConnection(){
   const revision=++connectionRevision;clearModelList();
+  expectedSource=undefined;localModels=false;
+  urlInput.readOnly=keyInput.readOnly=true;
+  urlInput.setAttribute('aria-label','URL');
+  fetchModels.disabled=true;
+  fetchModels.textContent='拉取模型';fetchModels.setAttribute('aria-label','拉取模型');
   urlInput.value=s.overrides.url??'';urlInput.placeholder='正在读取…';
   urlInput.title='';keyInput.placeholder='密钥（打码）';keyInput.value=s.overrides.key||'';modelInput.value=s.model??'';
   try{
    const info=await host.request('ai-stitch-connection',{profileId:s.profileId});
    if(disposed||revision!==connectionRevision)return;
-   urlInput.value=s.overrides.url??info.url??'';urlInput.placeholder='URL';urlInput.title='本次URL：'+urlInput.value;
-   keyInput.placeholder=info.maskedSecret||'密钥（打码）';s.model??=info.model;modelInput.value=s.model??'';syncModelList();
+   expectedSource=info.source;localModels=info.localModels;
+   if(info.sourceLabel){
+    s.overrides={};keyInput.value='';
+    urlInput.setAttribute('aria-label','聊天补全来源');
+    urlInput.value=info.sourceLabel;urlInput.title=info.sourceLabel;
+    keyInput.title='使用酒馆中该来源的密钥';keyInput.placeholder=info.maskedSecret||'匿名连接';
+    if(info.localModels){fetchModels.textContent='酒馆模型';fetchModels.setAttribute('aria-label','酒馆模型');}
+   }else{
+    urlInput.readOnly=keyInput.readOnly=false;
+    urlInput.value=s.overrides.url??info.url??'';urlInput.placeholder='URL';urlInput.title='本次URL：'+urlInput.value;
+    keyInput.title='填写临时密钥，仅用于本次缝合；留空沿用方案密钥';
+    keyInput.placeholder=info.maskedSecret||'密钥（打码）';
+   }
+   fetchModels.disabled=false;s.model??=info.model;modelInput.value=s.model??'';syncModelList();
   }catch(e){if(!disposed&&revision===connectionRevision){urlInput.placeholder='连接读取失败';report(e);}}
  }
  const fetchModels=button('拉取模型',async()=>{
   clearModelList();const revision=modelRevision;
   fetchModels.disabled=true;modelRow.hidden=false;modelStatus.textContent='正在拉取模型…';
   try{
-   const models=await host.request('ai-stitch-models',{profileId:s.profileId,overrides:{...s.overrides}});
+   const models=await host.request('ai-stitch-models',{profileId:s.profileId,expectedSource,overrides:{...s.overrides}});
    if(disposed||revision!==modelRevision)return;
    if(!models.length){modelStatus.textContent='此连接未返回模型，可手动填写模型名称。';return;}
    const placeholder=new Option('选择模型','');placeholder.disabled=true;
    modelList.replaceChildren(placeholder,...models.map(id=>new Option(id,id)));
-   syncModelList();modelList.hidden=false;modelStatus.textContent='已拉取 '+models.length+' 个模型';
+   syncModelList();modelList.hidden=false;modelStatus.textContent=(localModels?'酒馆列表有 ':'已拉取 ')+models.length+' 个模型';
   }catch(e){
    if(!disposed&&revision===modelRevision){modelStatus.textContent='拉取模型失败：'+(e.message||String(e));diagnostics.hidden=false;}
   }finally{if(!disposed&&revision===modelRevision)fetchModels.disabled=false;}
@@ -119,7 +136,7 @@ export function createAiStitchPanel({session:s,host,isCurrent,onBack,onSave,onAr
  function guidance(){showView('guidance');const footer=node('div');footer.className='pcm-ai-actions';footer.append(button('返回已添加材料',()=>showView('home')),button('添加指导文本',()=>{s.guidance=s.guidanceDraft;touch();renderSources();showView('home');}));picker.append(field('缝合指导',s.guidanceDraft,v=>s.guidanceDraft=v,true),footer);}
  const drafts=onRestore?createStitchDraftControls({session:s,isCurrent,askName,confirm,toast,onRestore}):null;if(drafts)controls.append(drafts.element);
  const add=node('div');add.className='pcm-ai-tabs';for(const [label,key,fn] of [['导入预设条目','preset',()=>choose('preset')],['导入世界书条目','world',()=>choose('world')],['手动填写','manual',manual],['缝合指导','guidance',guidance]]){const b=button(label,fn);b.dataset.view=key;add.append(b);}controls.append(add,picker,sources);
- const generate=button('生成方案',async()=>{let token;try{check();stitchTimeoutMs(s.timeoutMinutes);if(!Number.isInteger(s.outputTokens)||s.outputTokens<1024||s.outputTokens>131072)throw Error('输出上限必须为1024–131072之间的整数tokens');const data=input();token=s.begin();renderPreview();generate.disabled=true;controls.disabled=true;status.textContent='正在独立分析，最多等待 '+s.timeoutMinutes+' 分钟，可随时取消…';const plan=await host.request('ai-stitch-generate',{id:token.id,input:data,profileId:s.profileId,model:s.model,timeoutMinutes:s.timeoutMinutes,overrides:s.overrides,outputTokens:s.outputTokens,stream:s.stream===true});if(s.accept(token,plan)){renderPreview();status.textContent='方案已返回，请核对预览。';}}catch(e){if(!token||s.task===token.id){if(token)s.cancel();renderPreview();report(e);}}finally{generate.disabled=s.status==='generating'||!!s.saveId;controls.disabled=s.status==='generating'||!!s.saveId;}});
+ const generate=button('生成方案',async()=>{let token;try{check();stitchTimeoutMs(s.timeoutMinutes);if(!Number.isInteger(s.outputTokens)||s.outputTokens<1024||s.outputTokens>131072)throw Error('输出上限必须为1024–131072之间的整数tokens');const data=input();token=s.begin();renderPreview();generate.disabled=true;controls.disabled=true;status.textContent='正在独立分析，最多等待 '+s.timeoutMinutes+' 分钟，可随时取消…';const plan=await host.request('ai-stitch-generate',{id:token.id,input:data,profileId:s.profileId,expectedSource,model:s.model,timeoutMinutes:s.timeoutMinutes,overrides:s.overrides,outputTokens:s.outputTokens,stream:s.stream===true});if(s.accept(token,plan)){renderPreview();status.textContent='方案已返回，请核对预览。';}}catch(e){if(!token||s.task===token.id){if(token)s.cancel();renderPreview();report(e);}}finally{generate.disabled=s.status==='generating'||!!s.saveId;controls.disabled=s.status==='generating'||!!s.saveId;}});
  const cancel=button('取消生成',()=>{if(s.status==='saving'||s.saveId)return;const id=s.task;s.cancel();if(id)void host.request('ai-stitch-cancel',{id}).catch(report);generate.disabled=false;controls.disabled=!!s.saveId;renderPreview();status.textContent='已取消，材料和已有方案保留';});
  const saveStatus=node('p');saveStatus.className='pcm-ai-save-status';saveStatus.setAttribute('role','status');
  const save=button('另存为新预设',async()=>{try{check();const data=input(),plan=clone(s.plan),excluded=[...s.excluded],approvals=[...s.approvals];assembleStitch(data,plan,new Set(excluded),{approvals:new Map(approvals)});s.status='saving';renderPreview();save.disabled=true;controls.disabled=true;generate.disabled=true;const entered=await askName('新预设名称',s.name);if(entered===null)return;if(!entered.trim())throw Error('新预设名称不能为空');s.name=entered.trim();check();await onArchive();check();s.saveId||=createIdentifier();s.saveMessage='正在提交新预设并读盘核验，请稍候…';s.status='saving';renderPreview();const result=await host.request('ai-stitch-create',{id:s.saveId,name:s.name,originalName:s.originalName,input:data,plan,excluded,approvals});await onSave(result,s);s.status='saved';}catch(e){if(e.name==='StitchNotWritten')s.saveId=null;s.status=s.saveId?'uncertain':'preview';s.saveMessage=(e.name==='StitchHandoffPending'?'':s.saveId?'保存尚未确认：':'保存未完成：')+(e.message||String(e));report(e);verify.hidden=!s.saveId;renderPreview();}finally{if(!s.saveId){if(s.status==='saving')s.status='preview';controls.disabled=false;generate.disabled=false;renderPreview();}}});

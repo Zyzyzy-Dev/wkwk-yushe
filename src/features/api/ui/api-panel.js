@@ -1,4 +1,5 @@
 // API 管理页面：方案编辑、酒馆原生方案导入与独立切换，所有宿主操作均通过通信桥。
+import { sourceConfig, secretScope } from '../api-sources.js';
 import { editApiAdditional } from './api-additional.js';
 import { chooseNativeApiProfiles } from './api-native-import.js';
 import { chooseApiSnapshotBinding } from './api-snapshot-bind.js';
@@ -39,7 +40,9 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
   const closeEditor = () => { if (busy) return; modal.close(); editor.hidden = true; editor.replaceChildren(); };
   modal.addEventListener('cancel', event => { event.preventDefault(); closeEditor(); });
   const saveCurrent = button('保存当前设置', () => run(async () => {
-    const name = await prompt('为当前 API 和模型起个名称', '我的 API'); if (!name) return;
+    const source = data?.current?.source;
+    const initialName = source && source !== 'custom' ? sourceConfig(source)?.label : '我的 API';
+    const name = await prompt('为当前 API 和模型起个名称', initialName || '我的 API','方案名称'); if (!name) return;
     await host.request('api-manager-save', { capture: true, name }); await refresh(); message('已保存当前连接');
   }));
   toolbar.append(button('＋ 新建方案', () => edit()), button('酒馆api方案', () => run(async () => {
@@ -70,6 +73,11 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
   async function run(task) { if (busy || disposed) return; lock(true); try { await task(); } catch (error) { message(error.message || '操作失败', true); } finally { if (!disposed) lock(false); } }
   async function refresh() { const next = await host.request('api-manager-list'); if (disposed) return; data = next; render(); }
   function connectionLine(profile) {
+    if (profile.source && profile.source !== 'custom') {
+      const proxy = profile.connection?.proxyName;
+      const text = [sourceConfig(profile.source)?.label || profile.source, proxy && '代理：'+proxy, profile.model === 'OR_Website' ? '使用 OpenRouter 网站设置' : profile.model || '未选择模型'].filter(Boolean).join(' / ');
+      const line = node('p','pcm-api-connection-line',text); line.title = text; return line;
+    }
     const url = profile.connection.custom_url || '';
     let address = url;
     try { address = new URL(url).host; } catch {}
@@ -81,7 +89,7 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
     const currentHead = node('div', 'pcm-api-current-head'); currentHead.append(node('strong', '', '当前设置'), saveCurrent);
     current.replaceChildren(currentHead);
     if (data.supported) current.append(connectionLine(data.current));
-    else current.append(node('p', '', '请先在酒馆选择“聊天补全 → 自定义（兼容 OpenAI）”'));
+    else current.append(node('p', '', data.reason || '请先在酒馆选择「聊天补全」'));
     list.replaceChildren();
     if (!data.profiles.length) list.append(node('p', 'pcm-snapshot-empty', '还没有方案。新建一个，或保存酒馆当前连接。'));
     const q=search.value.trim().toLocaleLowerCase(),visible=data.profiles.filter(p=>p.name.toLocaleLowerCase().includes(q));
@@ -96,7 +104,7 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
       if(data.links?.some(link=>link.apiId===profile.id)) card.title='已绑定设置快照';
       const cut = button('切', () => run(async () => { let result = await host.request('api-manager-apply', {id:profile.id,mode:'both'}); if(result.needsConfirmation){if(!await confirm('绑定快照缺少世界书：'+result.missingWorldNames.join('、')+'。继续应用其余部分？'))return;result=await host.request('api-manager-apply',{id:profile.id,mode:'both',allowMissingWorlds:true});} await refresh(); message('已切换至：'+profile.name+'。'+result.connection.message+(result.warnings?.length?'；'+result.warnings.join('；'):''), !result.connection.ok); })); cut.title='切换至此方案';cut.classList.add('pcm-api-cut');
       const overwrite = button('覆', () => run(async () => {
-        if(!await confirm('用当前 URL、密钥和模型覆盖“'+profile.name+'”？')) return;
+        if(!await confirm('用当前来源、连接和模型覆盖“'+profile.name+'”？')) return;
         await host.request('api-manager-save',{capture:true,id:profile.id,name:profile.name}); await refresh(); message('已覆盖方案');
       })); overwrite.title='用当前设置覆盖此方案';
       actions.append(button('绑',()=>run(async()=>{await chooseApiSnapshotBinding({host,parent:element,apiId:profile.id});await refresh();})), overwrite, iconButton('编辑方案', 'm14 5 5 5M4 20l4-1L20 7a2 2 0 0 0-3-3L5 16l-1 4Z',()=>edit(profile)),iconButton('删除方案','M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',()=>run(async()=>{if(!await confirm('删除方案“'+profile.name+'”？'))return;await host.request('api-manager-delete',{id:profile.id});await refresh();})),cut);
@@ -110,26 +118,48 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
   }
   function edit(profile = null) {
     if (!data || busy) return;
+    const native = profile?.source && profile.source !== 'custom';
     let additional = profile ? profile.additional : {custom_include_body:'',custom_exclude_body:'',custom_include_headers:''};
     editor.replaceChildren(); editor.hidden = false;
     const editorHead = node('header', 'pcm-api-editor-head'); editorHead.append(node('h3', '', profile ? '编辑 API' : '创建 API'), iconButton('关闭编辑', 'm6 6 12 12M6 18 18 6', closeEditor)); editor.append(editorHead);
     const name = field('方案名称', profile?.name); name.required = true; name.maxLength = 100;
-    const url = field('API 地址', profile?.connection.custom_url || '', 'url'); url.placeholder = 'https://example.com/v1'; url.required = true;
+    if (native) editor.append(node('p','pcm-api-connection-line',sourceConfig(profile.source)?.label || profile.source));
+    else if (!profile && data.current?.source && data.current.source !== 'custom') editor.append(node('small','','这里新建自定义方案。要保存当前来源，请返回并点「保存当前设置」。'));
+    const url = native ? null : field('API 地址', profile?.connection.custom_url || '', 'url');
+    if (url) {url.placeholder = 'https://example.com/v1'; url.required = true;}
 
     // Keep the vault reference until the user replaces the masked field; never submit the mask as a key.
     const savedId = profile?.secretId || '';
-    const masked = savedId ? (data.keys.find(key => key.id === savedId)?.masked || '••••••••') : '';
-    const secret = field('密钥', masked, 'text'); secret.autocomplete = 'off'; secret.classList.add('pcm-api-secret-text'); secret.setAttribute('data-lpignore','true'); secret.setAttribute('data-1p-ignore','true'); secret.spellcheck=false;
-    secret.placeholder = '输入 API 密钥（可留空）';
-    secret.addEventListener('focus', () => { if (secret.value === masked) secret.select(); });
-    const credentials = () => secret.value === masked
-      ? { secretId: savedId, newSecret: '' }
-      : { secretId: '', newSecret: secret.value.trim() };
+    let secret, credentials;
+    if (native) {
+      const needsKey = secretScope(profile.source,profile.connection);
+      if (needsKey) {
+        const wrap = node('label','pcm-api-field');
+        secret = node('select'); secret.setAttribute('aria-label','酒馆密钥');
+        secret.append(new Option('当前方案密钥',savedId));
+        wrap.append(node('span','','酒馆密钥'),secret); editor.append(wrap);
+      }
+      credentials = () => ({secretId:secret?.value || '',newSecret:''});
+    } else {
+      const masked = savedId ? (data.keys.find(key => key.id === savedId)?.masked || '••••••••') : '';
+      secret = field('密钥', masked, 'text'); secret.autocomplete = 'off'; secret.classList.add('pcm-api-secret-text'); secret.setAttribute('data-lpignore','true'); secret.setAttribute('data-1p-ignore','true'); secret.spellcheck=false;
+      secret.placeholder = '输入 API 密钥（可留空）';
+      secret.addEventListener('focus', () => { if (secret.value === masked) secret.select(); });
+      credentials = () => secret.value === masked
+        ? { secretId: savedId, newSecret: '' }
+        : { secretId: '', newSecret: secret.value.trim() };
+    }
     const model = field('默认模型', profile?.model || ''); model.required = true; model.placeholder = '输入模型名称或从列表选择';
     const modelRow = node('div', 'pcm-api-input-row');
     const picker = createApiModelPicker({model, node, button, iconButton});
     const clearModels = () => { picker.setModels([]); message(''); };
-    const fetchModels = iconButton('拉取模型', refreshPath, () => run(async () => {
+    let nativeModels = [];
+    const fetchModels = iconButton(native ? '查看酒馆模型' : '拉取模型', refreshPath, () => run(async () => {
+      if (native) {
+        picker.setModels(nativeModels);
+        message(nativeModels.length ? '' : '酒馆暂未加载该来源的模型，可手动填写');
+        return;
+      }
       message('正在拉取模型…');
       try {
         const models = await host.request('api-manager-models', { url: url.value.trim(), ...credentials(), additional });
@@ -140,12 +170,24 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
     }));
     modelRow.append(model.parentElement, picker.toggle, fetchModels);
     editor.append(modelRow, picker.menu);
-    url.addEventListener('input', clearModels); secret.addEventListener('input', clearModels);
+    url?.addEventListener('input', clearModels); secret?.addEventListener('input', clearModels);
     const editorStatus = node('p', 'pcm-api-editor-status'); editorStatus.setAttribute('role', 'status'); editor.append(editorStatus);
     const actions = node('div', 'pcm-snapshot-actions');
-    const extra = button('附加参数', async () => { const next = await editApiAdditional({parent:element,value:additional}); if(next !== null) {additional=next;clearModels();} }); extra.style.marginRight='auto'; actions.append(extra);
+    if (native) {
+      editor.append(node('small','','模型列表和密钥来自该来源的酒馆设置。更换来源请在酒馆连接后点「保存当前设置」。'));
+      void run(async()=>{
+        const options = await host.request('api-manager-source-options',{id:profile.id});
+        if (disposed || !editor.contains(model)) return;
+        nativeModels = [...new Set(options.models)];
+        if (!secret) return;
+        secret.replaceChildren();
+        if (!options.keys.some(k=>k.id===savedId)) secret.append(new Option('原密钥已失效，请重新选择',''));
+        for (const k of options.keys) secret.append(new Option([k.label,k.masked].filter(Boolean).join(' · '),k.id,false,k.id===savedId));
+      });
+    }
+    const extra = button('附加参数', async () => { const next = await editApiAdditional({parent:element,value:additional}); if(next !== null) {additional=next;clearModels();} }); extra.style.marginRight='auto'; if (!native) actions.append(extra);
     function save(asCopy) {
-      if (!(asCopy ? [url,model] : [name,url,model]).every(input=>input.reportValidity())) return;
+      if (!(asCopy ? [url,model] : [name,url,model]).every(input=>!input || input.reportValidity())) return;
       return run(async () => {
         let targetName = name.value.trim();
         if (asCopy) {
@@ -157,10 +199,12 @@ export function createApiPanel({ host, onBack, onClose, onCycleTheme, themeIcon,
         }
         const {secretId, newSecret} = credentials();
         // 另存只传当前表单，不带原方案 ID。新 ID 由宿主生成，原方案的快照绑定保持不变。
-        const draft = { name: targetName, source: 'custom', model: model.value, connection: { custom_url: url.value }, secretId, additional };
+        const draft = native
+          ? {name:targetName,source:profile.source,model:model.value,connection:profile.connection,secretId}
+          : { name: targetName, source: 'custom', model: model.value, connection: { custom_url: url.value }, secretId, additional };
         if (profile && !asCopy) draft.id = profile.id;
         await host.request('api-manager-save', { profile: draft, newSecret });
-        secret.value = ''; modal.close(); editor.hidden = true; editor.replaceChildren();
+        if (secret) secret.value = ''; modal.close(); editor.hidden = true; editor.replaceChildren();
         await refresh();
         message(asCopy ? '已另存为「'+targetName+'」，原方案和当前连接保持不变' : '方案已保存，当前连接保持原样');
       });

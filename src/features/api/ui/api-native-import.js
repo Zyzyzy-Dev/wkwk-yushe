@@ -1,10 +1,11 @@
 // 酒馆原生连接方案选择弹窗：仅展示宿主筛选后的连接字段，通过方案 ID 导入。
+import {sourceConfig} from '../api-sources.js';
 export async function chooseNativeApiProfiles({ host, parent }) {
   const entries = await host.request('api-manager-native-list');
   const node = (tag, text) => { const el = document.createElement(tag); if (text) el.textContent = text; return el; };
   const dialog = node('dialog'); dialog.className = 'pcm-api-modal'; dialog.setAttribute('aria-label', '酒馆api方案');
   const form = node('form'); form.className = 'pcm-api-editor';
-  form.append(node('h3', '酒馆api方案'), node('p', '选择要保存到 API 管理的方案，仅导入 URL、密钥引用和模型。'));
+  form.append(node('h3', '酒馆api方案'), node('p', '选择要保存到 API 管理的方案，仅导入来源、连接、密钥引用和模型。'));
   const list = node('div'); list.className = 'pcm-native-api-list';
   const checks = [];
   if (!entries.length) list.append(node('p', '酒馆尚未保存连接方案。'));
@@ -12,7 +13,7 @@ export async function chooseNativeApiProfiles({ host, parent }) {
     const row = node('label'); row.className = 'pcm-native-api-row';
     const input = node('input'); input.type = 'checkbox'; input.disabled = !!entry.error; input.setAttribute('aria-label', entry.name);
     const content = node('span'); content.append(node('strong', entry.name));
-    const detail = node('small', entry.error || entry.profile.connection.custom_url + ' / ' + entry.profile.model);
+    const detail = node('small', entry.error || (entry.profile.connection.custom_url || sourceConfig(entry.profile.source)?.label) + ' / ' + entry.profile.model);
     content.append(detail); row.append(input, content); list.append(row); checks.push({ input, entry });
   }
   const status = node('p'); status.setAttribute('role', 'status');
