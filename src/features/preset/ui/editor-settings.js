@@ -13,6 +13,13 @@ export function openPersonaSettings({parent,host}) {
 export function openEditorSettings({parent,host,onPreferences,initial}) {
   openSettings({parent,host,onPreferences,initial,title:'预设编辑设置',method:'preset-editor-preferences',
     normalize:normalizeEditorPreferences,options:`
+      <div class="pcm-editor-setting" role="group" aria-label="从首页进入预设编辑时的默认布局">
+        <div class="pcm-editor-layout">
+          <label class="pcm-editor-setting-row"><span id="pcm-default-dual-label">默认双栏</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="true" aria-labelledby="pcm-default-dual-label" data-editor-preference="defaultSingleColumn" data-choice="false"><span></span></button></label>
+          <label class="pcm-editor-setting-row"><span id="pcm-default-single-label">默认单栏</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="false" aria-labelledby="pcm-default-single-label" data-editor-preference="defaultSingleColumn" data-choice="true"><span></span></button></label>
+        </div>
+        <small>仅首页生效，快捷入口记住上次手动选择。</small>
+      </div>
       <div class="pcm-editor-setting">
         <div class="pcm-editor-setting-row"><span id="pcm-tokens-label">显示条目 Token 数</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="false" aria-labelledby="pcm-tokens-label" aria-describedby="pcm-tokens-description" data-editor-preference="showEntryTokens"><span></span></button></div>
         <small id="pcm-tokens-description">总数估算已启用、已注入的条目，含折叠组和草稿。酒馆分词器会读取这些条目及可见条目的角色与正文，不展开宏，不调用模型生成。</small>
@@ -33,23 +40,38 @@ function openSettings({parent,host,onPreferences=()=>{},initial,title,method,nor
   const status=modal.querySelector('[role=status]'),controls=[...modal.querySelectorAll('[data-editor-preference]')];
   let preferences=normalize(initial),closed=false,loading=true;
   const pending=new Map();
+  const current=key=>pending.get(key)?.value??preferences[key];
+  // 两个布局开关共用一项偏好。保存回执到达前立即进入编辑器也采用最后选择。
+  function publish(){
+    const next={...preferences};
+    for(const [key,change] of pending)if(change.choice)next[key]=change.value;
+    onPreferences(next);
+  }
   const readHint=setTimeout(()=>{if(!closed&&loading)status.textContent='正在读取设置…';},400);
   function render(button){
-    const key=button.dataset.editorPreference;
-    button.setAttribute(button.getAttribute('role')==='switch'?'aria-checked':'aria-pressed',String(pending.get(key)?.value??preferences[key]));
+    const {editorPreference:key,choice}=button.dataset;
+    const checked=choice===undefined?current(key):String(current(key))===choice;
+    button.setAttribute(button.getAttribute('role')==='switch'?'aria-checked':'aria-pressed',String(checked));
     button.setAttribute('aria-disabled',String(loading));
   }
   const finish=()=>{if(closed)return;closed=true;clearTimeout(readHint);parent.removeEventListener('close',finish);modal.close();modal.remove();if(previous?.isConnected)previous.focus({preventScroll:true});};
   for(const button of controls)button.addEventListener('click',async()=>{
     if(loading||closed)return;
     // 宿主按请求顺序保存。连续点击时只显示该项最后一次选择，其他按钮不失焦或变灰。
-    const key=button.dataset.editorPreference,change={value:!(pending.get(key)?.value??preferences[key])};
-    pending.set(key,change);render(button);status.textContent='';
+    const {editorPreference:key,choice}=button.dataset;
+    const value=choice===undefined?!current(key):choice==='true';
+    if(value===current(key))return;
+    const change={value,choice:choice!==undefined};
+    const renderKey=()=>controls.forEach(control=>{if(control.dataset.editorPreference===key)render(control);});
+    pending.set(key,change);renderKey();status.textContent='';
+    if(change.choice)publish();
     try{
       preferences=normalize(await host.request(method,{[key]:change.value}));
-      onPreferences(preferences);
     }catch(error){if(!closed&&pending.get(key)===change)status.textContent='保存失败：'+error.message;}
-    finally{if(pending.get(key)===change){pending.delete(key);if(!closed)render(button);}}
+    finally{
+      if(pending.get(key)===change){pending.delete(key);if(!closed)renderKey();}
+      publish();
+    }
   });
   controls.forEach(render);
   modal.querySelector('[data-settings-close]').addEventListener('click',finish);

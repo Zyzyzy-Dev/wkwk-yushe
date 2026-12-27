@@ -1,6 +1,7 @@
 // 单栏详情区的 AI 缝合输入、来源选择与确定性预览；不访问宿主 document。
 import {createIdentifier,findPromptOrderEntry,diffLines,clone} from '../core.js';
-import {makeStitchInput,stitchContext,assembleStitch,previewStitchSource} from '../ai-stitch/core.js';
+import {makeStitchInput,prepareStitchPlan,assembleStitch,previewStitchSource} from '../ai-stitch/core.js';
+import {stitchEntryEnabled,stitchPositions,originalStitchItem} from '../ai-stitch/placement.js';
 import {reviewStitchItem} from '../ai-stitch/review.js';
 import {groupModel,memberGroup} from '../native-groups.js';
 import {withImportedPromptGroups} from '../import-prompt-groups.js';
@@ -126,7 +127,7 @@ export function createAiStitchPanel({session:s,host,isCurrent,onBack,onSave,onAr
    }
   }
   async function load(name,enter=true){if(enter)columns.dataset.step='entries';st.name=name;drawNames();const request=++loading;entriesList.replaceChildren(node('p','正在读取条目…'));try{if(!st.cache.has(name)){const data=await host.request(kind==='preset'?'read-preset':'read-worldbook',{name});let items;
-    if(kind==='preset'){const meta=groupModel(withImportedPromptGroups(data).extensions?.baibaiToolkit?.presetPromptGroups,'preset'),order=findPromptOrderEntry(data)?.order||[],ids=order.map(x=>typeof x==='string'?x:x.identifier),prompts=data.prompts||[],sorted=[...ids.map(id=>prompts.find(p=>p.identifier===id)).filter(Boolean),...prompts.filter(p=>!ids.includes(p.identifier))];items=sorted.filter(p=>!p.marker&&typeof p.content==='string').map(p=>{const gid=memberGroup(meta,'preset',p.identifier),g=meta.groups.find(g=>g.id===gid),row=order.find(x=>(typeof x==='string'?x:x.identifier)===p.identifier);return {sourceId:p.identifier,name:p.name||p.identifier,content:p.content,origin:name+' / '+p.identifier,sourceName:name,kind,groupId:gid,groupName:g?.name||'未分组',collapsed:g?.collapsed,disabled:p.enabled===false||row?.enabled===false||g?.enabled===false};});}
+    if(kind==='preset'){const meta=groupModel(withImportedPromptGroups(data).extensions?.baibaiToolkit?.presetPromptGroups,'preset'),order=findPromptOrderEntry(data)?.order||[],ids=order.map(x=>typeof x==='string'?x:x.identifier),prompts=data.prompts||[],sorted=[...ids.map(id=>prompts.find(p=>p.identifier===id)).filter(Boolean),...prompts.filter(p=>!ids.includes(p.identifier))];items=sorted.filter(p=>!p.marker&&typeof p.content==='string').map(p=>{const gid=memberGroup(meta,'preset',p.identifier),g=meta.groups.find(g=>g.id===gid),row=order.find(x=>(typeof x==='string'?x:x.identifier)===p.identifier);return {sourceId:p.identifier,name:p.name||p.identifier,content:p.content,origin:name+' / '+p.identifier,sourceName:name,kind,groupId:gid,groupName:g?.name||'未分组',collapsed:g?.collapsed,disabled:!stitchEntryEnabled(p,row)||g?.enabled===false};});}
     else items=Object.entries(data.entries||{}).filter(([,p])=>typeof p.content==='string').sort((a,b)=>(a[1].order??0)-(b[1].order??0)).map(([id,p])=>({sourceId:id,name:p.comment||p.name||id,content:p.content,origin:name+' / '+id,sourceName:name,kind,disabled:!!p.disable}));st.cache.set(name,items);}
     if(disposed||token!==picking||request!==loading)return;drawEntries();
    }catch(e){if(token===picking&&request===loading)entriesList.replaceChildren(node('p','读取失败：'+(e?.message||String(e))));}}
@@ -147,6 +148,35 @@ export function createAiStitchPanel({session:s,host,isCurrent,onBack,onSave,onAr
  merge.title='加入当前主预设草稿，之后点击保存写回酒馆';const saveActions=node('div');saveActions.className='pcm-ai-save-actions';saveActions.append(save,merge);
  const verify=button('只读复查保存状态',async()=>{try{verify.disabled=true;verify.textContent='正在只读复查…';s.saveMessage='正在读取保存结果并核验；不会重复写入。';renderPreview();const result=await host.request('ai-stitch-verify',{id:s.saveId});s.saveMessage='已确认写入，正在打开双栏对比…';renderPreview();await onSave(result,s);s.status='saved';s.saveMessage='保存及双栏交接已完成。';}catch(e){s.status='uncertain';s.saveMessage=(e.name==='StitchHandoffPending'?'':'复查未完成：')+(e.message||String(e));report(e);}finally{verify.disabled=false;verify.textContent='只读复查保存状态';renderPreview();}});verify.hidden=!s.saveId;
  const actions=node('div');actions.className='pcm-ai-actions';const sendHint=node('small','会向 AI 发送内置提示词＋主预设上下文＋所添加材料＋指导');sendHint.className='pcm-ai-send-hint';actions.append(generate,sendHint,cancel);root.append(controls,actions,status,diagnostics,preview,saveStatus,saveActions,verify);
+ // 大预设只在展开选位时填充列表，位置与正文一起参与本次确认。
+ function originalPicker(source,item,unplaced){
+  const box=node('details');box.className='pcm-ai-original';
+  box.append(node('summary',unplaced?'选择原文插入位置':'更换位置或按原文插入'));
+  function populate(){
+   if(!box.open||box.childElementCount>1)return;
+   const positions=stitchPositions(s.baseline),target=node('select'),side=node('select');
+   target.setAttribute('aria-label','插入位置 '+source.name);side.setAttribute('aria-label','前后顺序 '+source.name);
+   target.add(new Option('请选择参照条目',''));
+   for(const p of positions.values()){
+    if(p.anchorIssue)continue;
+    const label=(p.groupName||'未分组')+' / '+p.label+(!p.groupEnabled?'（分组关闭）':!p.enabled?'（条目关闭）':'');
+    target.add(new Option(label,p.id,false,p.id===item.anchorId));
+   }
+   if(target.options.length===1){box.append(node('p','当前主预设没有可用的普通条目位置。'));return;}
+   side.add(new Option('之后','after'));side.add(new Option('之前','before',false,item.placement==='before'));
+   const apply=button('按原文插入',()=>{
+    if(disposed||!s.plan?.items.includes(item)||s.saveId||s.status!=='preview')return;
+    try{
+     const next=originalStitchItem(source,item,positions.get(target.value),side.value,{manual:true});
+     s.plan.items[s.plan.items.indexOf(item)]=next;s.approvals.delete(source.id);s.saveMessage='';
+     renderPreview();
+    }catch(e){report(e);}
+   });
+   apply.disabled=!target.value;target.addEventListener('change',()=>{apply.disabled=!target.value;});
+   box.append(node('small','将使用材料原文作为独立条目，保留原有开关，不改写已有条目。请重新核对位置。'),target,side,apply);
+  }
+  box.addEventListener('toggle',populate);box.open=unplaced;populate();return box;
+ }
  function renderPreview(statusOnly=false){
   cancel.disabled=s.status==='saving'||!!s.saveId;
   preview.querySelectorAll('details[data-plan-id]').forEach(d=>{d.open?openPlans.add(d.dataset.planId):openPlans.delete(d.dataset.planId);});if(!statusOnly)preview.replaceChildren();saveStatus.textContent='';
@@ -154,23 +184,30 @@ export function createAiStitchPanel({session:s,host,isCurrent,onBack,onSave,onAr
   let assembled,data;const locked=!!s.saveId||s.status==='saving'||s.status==='generating';
   const updateSummary=text=>{if(statusOnly&&preview.firstElementChild?.tagName==='P')preview.firstElementChild.textContent=text;else preview.prepend(node('p',text));};
   try{
-   data=input();assembled=assembleStitch(data,s.plan,s.excluded,{approvals:s.approvals,preview:true});
+   data=input();s.plan=prepareStitchPlan(data,s.plan);assembled=assembleStitch(data,s.plan,s.excluded,{approvals:s.approvals,preview:true});
    const pending=assembled.reviews.filter(r=>r.needsApproval&&!r.approved).length;
-   updateSummary(`新增 ${assembled.added.length} 条；已有条目插入宏 ${assembled.changes.length} 处；${pending?'有 '+pending+' 项正文变化待确认':'请核对格式与位置后保存或加入草稿'}。`);save.disabled=merge.disabled=locked||!!pending||s.status==='merged';
+   const cautions=assembled.added.filter(x=>x.warnings.length).length;
+   updateSummary(`新增 ${assembled.added.length} 条；已有条目插入宏 ${assembled.changes.length} 处；${pending?'有 '+pending+' 项方案待确认':'请核对格式与位置后保存或加入草稿'}。${cautions?cautions+" 项有提示，请展开查看。":""}`);save.disabled=merge.disabled=locked||!!pending||s.status==='merged';
    saveStatus.textContent=s.saveMessage||(s.saveId?'保存结果尚未确认，请只读复查。':pending?'暂不能保存：请核对内容后点击各项标题旁的“确认方案”。':'校验通过，可另存为新预设或缝合到主预设草稿。');
-  }catch(e){const message='暂不能保存：'+e.message;updateSummary(message);saveStatus.textContent=message+'。请取消有问题的材料，或根据原因重新生成。';save.disabled=merge.disabled=true;}
+  }catch(e){const message='暂不能保存：'+e.message;updateSummary(message);saveStatus.textContent=message+'。展开条目可查看说明、选择位置按原文插入，或取消勾选。';save.disabled=merge.disabled=true;}
   if(statusOnly||!Array.isArray(s.plan.items))return;
   for(const item of s.plan.items){
    const source=s.sources.find(x=>x.id===item.sourceId);if(!source)continue;
-   let review,reviewError;try{if(s.plan.schemaVersion===2&&item.mode!=='pending')review=reviewStitchItem(data??input(),item);}catch(e){reviewError=e.message;}
+   const unplaced=item.mode==='pending'||item.mode==='original';
+   let review,reviewError;try{if(s.plan.schemaVersion===2&&!unplaced)review=reviewStitchItem(data??input(),item);}catch(e){reviewError=e.message;}
    const approved=review&&s.approvals.get(source.id)===review.token;
-   const outer=node('article'),details=node('details'),title=node('summary'),card=node('div'),toggle=node('input');outer.className='pcm-ai-plan';card.className='pcm-ai-plan-body';details.dataset.planId=source.id;details.open=openPlans.has(source.id);
+   const outer=node('article'),details=node('details'),title=node('summary'),card=node('div'),toggle=node('input');outer.className='pcm-ai-plan';card.className='pcm-ai-plan-body';details.dataset.planId=source.id;details.open=openPlans.has(source.id)||unplaced&&!s.excluded.has(source.id);
    toggle.type='checkbox';toggle.setAttribute('aria-label','采用方案 '+source.name);toggle.checked=!s.excluded.has(source.id);toggle.disabled=locked;toggle.addEventListener('click',e=>e.stopPropagation());toggle.addEventListener('change',()=>{toggle.checked?s.excluded.delete(source.id):s.excluded.add(source.id);s.approvals.delete(source.id);renderPreview();});
-   const rename=button('✎',async e=>{e.preventDefault();e.stopPropagation();if(locked)return;try{const currentPlan=s.plan;const entered=await askName('新条目名称',item.name??source.name);if(entered===null)return;if(disposed||s.plan!==currentPlan||s.saveId||s.status==='saving')return;if(!entered.trim())throw Error('条目名称不能为空');if(entered.trim()===(item.name??source.name))return;item.name=entered.trim();s.approvals.delete(source.id);renderPreview();}catch(e){report(e);}});rename.className+=' pcm-ai-rename';rename.setAttribute('aria-label','编辑条目名称 '+(item.name??source.name));rename.title='编辑新条目名称';rename.disabled=locked;const badge=node('small',approved?'已核对':'需要核对');badge.className='pcm-ai-review-badge';title.append(toggle,node('span',item.name??source.name),badge);const accept=button('确认方案',e=>{e.preventDefault();e.stopPropagation();try{const token=review.token,next=s.approvals.get(source.id)!==token;next?s.approvals.set(source.id,token):s.approvals.delete(source.id);badge.textContent=next?'已核对':'需要核对';accept.setAttribute('aria-pressed',String(next));renderPreview(true);}catch(err){report(err);}});accept.className+=' pcm-ai-confirm';accept.setAttribute('aria-label','确认方案 '+source.name);accept.setAttribute('aria-pressed',String(!!approved));accept.disabled=locked||!review||s.excluded.has(source.id);title.append(accept,rename);details.append(title,card);outer.append(details);
+   const rename=button('✎',async e=>{e.preventDefault();e.stopPropagation();if(locked)return;try{const currentPlan=s.plan;const entered=await askName('新条目名称',item.name??source.name);if(entered===null)return;if(disposed||s.plan!==currentPlan||s.saveId||s.status==='saving')return;if(!entered.trim())throw Error('条目名称不能为空');if(entered.trim()===(item.name??source.name))return;item.name=entered.trim();s.approvals.delete(source.id);renderPreview();}catch(e){report(e);}});rename.className+=' pcm-ai-rename';rename.setAttribute('aria-label','编辑条目名称 '+(item.name??source.name));rename.title='编辑新条目名称';rename.disabled=locked;const badge=node('small',unplaced?'待选位置':approved?'已核对':'需要核对');badge.className='pcm-ai-review-badge';title.append(toggle,node('span',item.name??source.name),badge);const accept=button('确认方案',e=>{e.preventDefault();e.stopPropagation();try{const token=review.token,next=s.approvals.get(source.id)!==token;next?s.approvals.set(source.id,token):s.approvals.delete(source.id);badge.textContent=next?'已核对':'需要核对';accept.setAttribute('aria-pressed',String(next));renderPreview(true);}catch(err){report(err);}});accept.className+=' pcm-ai-confirm';accept.setAttribute('aria-label','确认方案 '+source.name);accept.setAttribute('aria-pressed',String(!!approved));accept.disabled=locked||!review||s.excluded.has(source.id);title.append(accept,rename);details.append(title,card);outer.append(details);
    const name=id=>s.baseline.prompts.find(p=>p.identifier===id)?.name||id||'边界';
    const groupName=s.baseline.extensions?.baibaiToolkit?.presetPromptGroups?.groups?.find(g=>g.id===item.groupId)?.name||(item.groupId?'分组已失效':'未分组');
-   const module=(item.module||String(item.reason||source.name).split(/[。；\n]/)[0]).slice(0,60);
-   card.append(node('p','材料模块：'+module),node('p','所属分区：'+groupName),node('p','插入方式：'+(item.mode==='direct'?'普通插入':item.mode==='pending'?'待处理':'变量插入')),node('p','格式参考：'+(Array.isArray(item.referenceIds)?item.referenceIds.map(name).join('、'):'未提供')));
+   const module=String(item.module||source.name||'缝合材料').slice(0,60);
+   card.append(node('p','材料模块：'+module),node('p','所属分区：'+groupName),node('p','插入方式：'+(item.mode==='direct'?'普通插入':unplaced?'待选位置':'变量插入')),node('p','格式参考：'+(Array.isArray(item.referenceIds)?item.referenceIds.map(name).join('、'):'未提供')));
+   if(!unplaced&&item.anchorId)card.append(node('p','插入位置：'+name(item.anchorId)+(item.placement==='before'?' 之前':' 之后')));
+   if(item.reason)card.append(node('p','位置依据：'+item.reason));
+   if(item.adaptation)card.append(node('p','说明：'+item.adaptation));
+   for(const note of assembled?.added.find(x=>x.sourceId===source.id)?.warnings||[])card.append(node('p','提示：'+note));
+   if(s.plan.schemaVersion===2&&!locked&&!s.excluded.has(source.id)&&s.status==='preview')card.append(originalPicker(source,item,unplaced));
    if(reviewError)card.append(node('p','方案错误：'+reviewError));
    const comparison=node('div');comparison.className='pcm-ai-comparison';comparison.hidden=!openComparisons.has(source.id);
    const drawComparison=()=>{
@@ -180,7 +217,8 @@ export function createAiStitchPanel({session:s,host,isCurrent,onBack,onSave,onAr
      const diff=node('pre');diff.className='pcm-ai-content-diff';
      for(const [kind,text] of diffLines(source.content,item.adaptedContent)){const line=node('span',(kind===' '?'  ':kind+' ')+(text||' '));line.className=kind==='+'?'pcm-ai-diff-add':kind==='-'?'pcm-ai-diff-remove':'';diff.append(line);}comparison.append(diff);
     }
-    comparison.append(node('strong','AI辅助适配后的条目正文'),node('small','AI按目标分区调整格式；请对比确认正文变化。程序不保证语义完全一致。'));
+    if(unplaced){comparison.append(node('strong','待插入的材料原文'),node('pre',source.content));return;}
+    comparison.append(node('strong','新条目正文'),node('small',item.mode==='direct'&&item.adaptedContent===source.content?'正文与原材料逐字一致，请核对位置及说明。':'请对比确认正文变化。程序不保证语义完全一致。'));
     try{const added=assembled?.added.find(x=>x.sourceId===source.id);comparison.append(node('pre',added?.content??previewStitchSource(source,item,s.baseline)));if(!assembled)comparison.append(node('small','候选新条目：整套校验未通过，尚不可保存。'));}catch(e){comparison.append(node('p','本项无法组装：'+e.message));}
     for(const change of assembled?.changes.filter(c=>c.sourceId===source.id)||[])comparison.append(node('p',(change.kind==='initialize'?'初始化宏追加位置：':'读取条目修改后'+(change.container?'（位于 <'+change.container+'> 内）':'')+'：')+name(change.id)),node('pre',change.kind==='read'?change.after:change.after.slice(change.before.length)));
    };

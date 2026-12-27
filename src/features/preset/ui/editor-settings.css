@@ -20,6 +20,8 @@
 .pcm-editor-setting{padding:12px 14px;border-radius:16px;background:color-mix(in srgb,var(--SmartThemeBodyColor) 5%,transparent);font-size:13px;line-height:1.5}
 .pcm-editor-setting-row{display:flex;align-items:center;gap:12px}
 .pcm-editor-setting-row>span{min-width:0}
+.pcm-editor-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(12px,5vw,32px)}
+.pcm-editor-layout .pcm-editor-setting-row{gap:clamp(6px,2.5vw,12px);white-space:nowrap;cursor:pointer;min-height:32px}
 .pcm-editor-setting small{display:block;margin-top:8px;font-size:12px;line-height:1.6;opacity:.78}
 .pcm-dialog .pcm-editor-settings .pcm-setting-switch{box-sizing:border-box;position:relative;flex:0 0 42px;width:42px;height:24px;min-height:24px;margin:0;padding:0;border:1px solid var(--SmartThemeBorderColor);border-radius:20px;background:color-mix(in srgb,var(--SmartThemeBodyColor) 20%,var(--SmartThemeBlurTintColor));cursor:pointer}
 .pcm-setting-switch>span{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--SmartThemeBodyColor);transition:transform .15s}
