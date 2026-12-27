@@ -17,7 +17,7 @@
 .pcm-ai-api-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .pcm-ai-model-picker{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
 .pcm-ai-model-picker>select{flex:1 1 160px;max-width:100%;margin:0}
-.pcm-ai-api-row>select{flex:1 1 120px;width:120px}.pcm-ai-api-row>label{flex:1 1 120px;width:120px}
+.pcm-ai-api-row>.pcm-gen-picker{flex:1 1 120px;width:120px}.pcm-ai-api-row>label{flex:1 1 120px;width:120px}
 .pcm-ai-api-row>label:last-child{flex:0 1 80px;width:80px;font-size:11px}
 .pcm-ai-connection{display:flex;flex:2 1 240px;gap:6px;min-width:0}.pcm-ai-connection input{width:50%}
 .pcm-ai-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
@@ -54,7 +54,7 @@
  .pcm-ai-baseline{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  .pcm-ai-stitch .pcm-ai-back{font-size:0;flex:0 0 28px;padding:4px;min-width:28px;height:28px}.pcm-ai-back:before{content:'←';font-size:18px}
  .pcm-ai-api-row{display:grid;grid-template-columns:24px repeat(5,minmax(0,1fr));gap:4px;font-size:11px}
- .pcm-ai-api-row>select{grid-column:2/5;grid-row:1;width:100%}.pcm-ai-api-row>label:last-child{grid-column:5;grid-row:1;width:100%;min-width:0}
+ .pcm-ai-api-row>.pcm-gen-picker{grid-column:2/5;grid-row:1;width:100%}.pcm-ai-api-row>label:last-child{grid-column:5;grid-row:1;width:100%;min-width:0}
  .pcm-ai-api-row>label:last-child span{display:none}.pcm-ai-api-row>label:last-child input{width:100%;padding:3px}
  .pcm-ai-api-row>button{grid-column:6;grid-row:1;font-size:0;padding:3px}.pcm-ai-api-row>button:after{content:'拉取';font-size:11px}
  .pcm-ai-api-row>button[aria-label="酒馆模型"]:after{content:'模型'}

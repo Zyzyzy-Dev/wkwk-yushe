@@ -1,5 +1,6 @@
 // AI 缝合的独立请求，不读取密钥明文，不修改活动连接。
 import { clone } from '../features/preset/core.js';
+import { DEFAULT_GENERATION_TOKENS } from '../features/api/generation-options.js';
 import {connectionFields, secretScope, sourceConfig, supportsIndependentApi} from '../features/api/api-sources.js';
 // SillyTavern treats an absent ID as the active key and a nonmatching ID as empty.
 // Native vault IDs are UUIDs, so this value cannot be assigned to a new vault entry.
@@ -7,7 +8,7 @@ export const NO_CUSTOM_SECRET='wkwk-yushe:no-custom-secret';
 const protectedFields=new Set(['messages','model','stream','max_tokens','max_completion_tokens','prompt','tools','tool_choice','functions','function_call','n','secret_id','chat_completion_source','custom_url','reverse_proxy','proxy_password','__proto__','constructor','prototype']);
 const headerName=/^[!#$%&'*+.^_`|~0-9a-z-]+$/i;
 const routingHeader=/^(?:host|cookie2?|proxy-.+|forwarded|via|x-forwarded(?:-.+)?|x-original(?:-.+)?|x-rewrite(?:-.+)?|connection|transfer-encoding|content-length|upgrade|te|trailer)$/i;
-export function buildIndependentRequest(config, messages, parseYaml=JSON.parse, outputTokens=6000) {
+export function buildIndependentRequest(config, messages, parseYaml=JSON.parse, outputTokens=DEFAULT_GENERATION_TOKENS) {
  const {source,model,secretId,savedPersonaProfile}=config;
  if(!sourceConfig(source)||!supportsIndependentApi(config))throw Error('此连接来源或反向代理不支持独立调用');
  const key=secretScope(source,config.connection);

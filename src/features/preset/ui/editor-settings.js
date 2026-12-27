@@ -1,5 +1,5 @@
 // 首页预设编辑与人设工作台共用设置弹窗，按各自的偏好逐项保存。
-import {normalizeEditorPreferences} from '../editor-preferences.js';
+import {normalizeEditorPreferences,editorLayoutChoice,editorLayoutPatch} from '../editor-preferences.js';
 
 export function openPersonaSettings({parent,host}) {
   openSettings({parent,host,title:'人设工作台设置',method:'persona-entry-preferences',
@@ -15,10 +15,11 @@ export function openEditorSettings({parent,host,onPreferences,initial}) {
     normalize:normalizeEditorPreferences,options:`
       <div class="pcm-editor-setting" role="group" aria-label="从首页进入预设编辑时的默认布局">
         <div class="pcm-editor-layout">
-          <label class="pcm-editor-setting-row"><span id="pcm-default-dual-label">默认双栏</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="true" aria-labelledby="pcm-default-dual-label" data-editor-preference="defaultSingleColumn" data-choice="false"><span></span></button></label>
-          <label class="pcm-editor-setting-row"><span id="pcm-default-single-label">默认单栏</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="false" aria-labelledby="pcm-default-single-label" data-editor-preference="defaultSingleColumn" data-choice="true"><span></span></button></label>
+          <label class="pcm-editor-setting-row"><span id="pcm-default-dual-label">默认双栏</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="true" aria-labelledby="pcm-default-dual-label" data-editor-preference="layout" data-choice="dual"><span></span></button></label>
+          <label class="pcm-editor-setting-row"><span id="pcm-default-single-label">默认单栏</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="false" aria-labelledby="pcm-default-single-label" data-editor-preference="layout" data-choice="single"><span></span></button></label>
+          <label class="pcm-editor-setting-row"><span id="pcm-remember-layout-label">记住上次布局</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="false" aria-labelledby="pcm-remember-layout-label" data-editor-preference="layout" data-choice="remember"><span></span></button></label>
         </div>
-        <small>仅首页生效，快捷入口记住上次手动选择。</small>
+        <small>仅影响首页入口。选「记住上次布局」后，刷新酒馆也会保留手动选择。快捷入口始终记住布局。</small>
       </div>
       <div class="pcm-editor-setting">
         <div class="pcm-editor-setting-row"><span id="pcm-tokens-label">显示条目 Token 数</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="false" aria-labelledby="pcm-tokens-label" aria-describedby="pcm-tokens-description" data-editor-preference="showEntryTokens"><span></span></button></div>
@@ -40,11 +41,11 @@ function openSettings({parent,host,onPreferences=()=>{},initial,title,method,nor
   const status=modal.querySelector('[role=status]'),controls=[...modal.querySelectorAll('[data-editor-preference]')];
   let preferences=normalize(initial),closed=false,loading=true;
   const pending=new Map();
-  const current=key=>pending.get(key)?.value??preferences[key];
-  // 两个布局开关共用一项偏好。保存回执到达前立即进入编辑器也采用最后选择。
+  const current=key=>pending.get(key)?.value??(key==='layout'?editorLayoutChoice(preferences):preferences[key]);
+  // 三个布局开关共用一个待保存项。保存回执到达前立即进入编辑器也采用最后选择。
   function publish(){
     const next={...preferences};
-    for(const [key,change] of pending)if(change.choice)next[key]=change.value;
+    if(pending.has('layout'))Object.assign(next,pending.get('layout').patch);
     onPreferences(next);
   }
   const readHint=setTimeout(()=>{if(!closed&&loading)status.textContent='正在读取设置…';},400);
@@ -59,14 +60,14 @@ function openSettings({parent,host,onPreferences=()=>{},initial,title,method,nor
     if(loading||closed)return;
     // 宿主按请求顺序保存。连续点击时只显示该项最后一次选择，其他按钮不失焦或变灰。
     const {editorPreference:key,choice}=button.dataset;
-    const value=choice===undefined?!current(key):choice==='true';
+    const value=choice??!current(key);
     if(value===current(key))return;
-    const change={value,choice:choice!==undefined};
+    const change={value,patch:key==='layout'?editorLayoutPatch(value):{[key]:value}};
     const renderKey=()=>controls.forEach(control=>{if(control.dataset.editorPreference===key)render(control);});
     pending.set(key,change);renderKey();status.textContent='';
-    if(change.choice)publish();
+    if(key==='layout')publish();
     try{
-      preferences=normalize(await host.request(method,{[key]:change.value}));
+      preferences=normalize(await host.request(method,change.patch));
     }catch(error){if(!closed&&pending.get(key)===change)status.textContent='保存失败：'+error.message;}
     finally{
       if(pending.get(key)===change){pending.delete(key);if(!closed)renderKey();}

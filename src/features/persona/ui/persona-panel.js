@@ -7,6 +7,8 @@ import { buildSearchRows } from '../../preset/ui/search-highlight.js';
 
 import { makePersonaDraftInput, assertPersonaCandidateCurrent } from '../draft.js';
 import { createPersonaMaterialPicker } from './persona-material-picker.js';
+import { createGenerationPicker } from '../../api/ui/generation-picker.js';
+import { DEFAULT_GENERATION_TOKENS } from '../../api/generation-options.js';
 
 const node = (tag, cls = '', text) => {
   const el = document.createElement(tag);
@@ -276,7 +278,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   function paintControls() {
     const busy = loading || saving;
     for (const control of [ sourceSelect, newButton, refreshButton, editor, referenceSelect, referenceRefresh, reference, referenceMode, compareToggle, compareTarget, instruction, scope, lockButton, undoButton, revertButton, timeoutInput, outputInput ]) control.disabled = busy;
-    apiProfile.disabled = busy || refreshingProfiles || !apiProfile.options.length;
+    apiProfile.disabled = busy || refreshingProfiles;
     refreshProfilesButton.disabled = busy || refreshingProfiles;
     for (const control of [modelInput, modelSelect, urlInput, keyInput]) control.disabled = busy || !connectionReady;
     fetchModels.disabled = busy || !connectionReady || fetchingModels;
@@ -935,14 +937,11 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   referenceCheck.classList.add('pcm-persona-material-check');
   materialPicker.element.insertBefore(referenceCheck, referenceModeField);
   const apiRow = node('div', 'pcm-persona-api');
-  const apiProfile = node('select');
+  const apiProfile = createGenerationPicker({ host, label: 'API 方案', onSelect: () => void refreshConnection() });
   let expectedSource, localModels = false;
-  apiProfile.setAttribute('aria-label', 'API 方案');
-  apiProfile.addEventListener('change', () => void refreshConnection());
   const refreshProfilesButton = button('刷新方案', refreshProfiles);
   function selectedConnection() {
-    const option = apiProfile.selectedOptions[0];
-    return {profileId: option.value, profileVersion: option.dataset.version, expectedSource};
+    return { ...apiProfile.selection(), expectedSource };
   }
   const modelInput = node('input');
   modelInput.setAttribute('aria-label', '本次模型');
@@ -980,7 +979,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
     }
   });
   const profileRow = node('div', 'pcm-persona-api-profile');
-  profileRow.append(field('API 方案', apiProfile), refreshProfilesButton);
+  profileRow.append(field('API 方案', apiProfile.field), refreshProfilesButton, apiProfile.panel);
   apiRow.append(profileRow, field('本次模型', modelInput), fetchModels, modelSelect);
   const connectionHint = node('small', 'pcm-persona-hint');
   const connectionSettings = node('details', 'pcm-persona-connection');
@@ -1012,7 +1011,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   outputInput.type = 'number';
   outputInput.min = '1024';
   outputInput.max = '131072';
-  outputInput.value = '8192';
+  outputInput.value = String(DEFAULT_GENERATION_TOKENS);
   outputInput.setAttribute('aria-label', '输出上限');
   const connectionFields = node('div', 'pcm-persona-api');
   const addressField = field('本次 API 地址', urlInput);
@@ -1085,43 +1084,13 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   }
   async function refreshProfiles() {
     if (refreshingProfiles) return;
-    const previousId = apiProfile.value;
     refreshingProfiles = true;
     connectionRevision++;
     clearConnection();
-    connectionHint.textContent = '正在读取 API 管理中的方案…';
+    connectionHint.textContent = '正在刷新连接方案…';
     try {
-      const {profiles, folders} = await host.request('persona-api-profiles');
+      await apiProfile.refresh();
       if (disposed) return;
-      const remaining = new Map(profiles.map(profile => [profile.id, profile]));
-      const options = document.createDocumentFragment();
-      options.append(new Option('酒馆当前连接', ''));
-      const appendGroup = (name, ids) => {
-        const group = document.createElement('optgroup');
-        group.label = name;
-        for (const id of ids) {
-          const profile = remaining.get(id);
-          if (!profile) continue;
-          const option = new Option(profile.name, id);
-          option.dataset.version = profile.version;
-          group.append(option);
-          remaining.delete(id);
-        }
-        if (group.childElementCount) options.append(group);
-      };
-      for (const folder of folders) appendGroup(folder.name, folder.items);
-      appendGroup('API 管理 · 未分组', remaining.keys());
-      apiProfile.replaceChildren(options);
-      apiProfile.value = previousId;
-      if (apiProfile.selectedIndex < 0) {
-        const missing = new Option('原方案已删除，请重新选择', previousId);
-        missing.disabled = true;
-        apiProfile.prepend(missing);
-        missing.selected = true;
-        connectionNeedsAttention = true;
-        connectionHint.textContent = '原方案已从 API 管理中删除，请选择其他方案。';
-        return;
-      }
       void refreshConnection();
     } catch (error) {
       if (!disposed) {
@@ -1247,6 +1216,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
       if (disposed) return;
       disposed = true;
       materialPicker.destroy();
+      apiProfile.close();
       rootAbort.abort();
       clearTimeout(compareTimer);
       compareObserver?.disconnect();

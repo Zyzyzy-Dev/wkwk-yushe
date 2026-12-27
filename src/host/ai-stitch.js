@@ -10,6 +10,8 @@ import {applyStitchOverrides,buildIndependentRequest,NO_CUSTOM_SECRET} from './a
 import {createOnlyStore,presetCreateIO} from './preset-create.js';
 import {makePersonaDraftInput,personaDraftMessages,parsePersonaDraftResponse,assemblePersonaCandidate} from '../features/persona/draft.js';
 import {readGenerationText} from './generation-response.js';
+import {nativeGenerationProfiles,readNativeGenerationProfile} from './native-generation.js';
+import {DEFAULT_GENERATION_TOKENS} from '../features/api/generation-options.js';
 const tasks=new Map(),profileVersions=new Map(),personaProfileVersions=new Map();let store;
 async function importExtensions(){return import('/scripts/extensions.js');}
 async function env(){const [openai,script,extensions,lib]=await Promise.all([import('/scripts/openai.js'),import('/script.js'),importExtensions(),import('/lib.js')]);return {openai,script,extensions,lib};}
@@ -24,12 +26,13 @@ function personaApiStore(extensions){
  if((apiStore.version!==undefined&&apiStore.version!==1)||!Array.isArray(apiStore.profiles))throw Error('API 方案库格式不受支持，请更新插件');
  return apiStore;
 }
-function personaApiProfiles(extensions){
+function generationProfiles(extensions,includeUnavailable=false){
  const {profiles,folders}=personaApiStore(extensions),ids=new Set();
- const summary=profiles.filter(supportsIndependentApi).map(profile=>{
+ const summary=profiles.filter(p=>includeUnavailable||supportsIndependentApi(p)).map(profile=>{
   const {id,name}=profile;
   if(typeof id!=='string'||!id||ids.has(id)||typeof name!=='string'||!name)throw Error('API 方案标识或名称无效，请在 API 管理中检查');
   ids.add(id);
+  if(!supportsIndependentApi(profile))return {id,name,error:'此来源或反向代理方案暂不支持独立使用'};
   const fingerprint=libraryFingerprint(profile);
   let entry=personaProfileVersions.get(id);
   if(entry?.fingerprint!==fingerprint){entry={version:createIdentifier(),fingerprint};personaProfileVersions.set(id,entry);}
@@ -74,14 +77,22 @@ async function legacyCustomKey(value,script){
  const settings=await json('/api/secrets/settings',{},script).catch(()=>null);
  if(settings?.allowKeysExposure===true)return value;
 }
-async function connection({profileId,profileVersion,expectedSource,overrides},e){
+async function connection({profileId,profileVersion,profileKind,expectedSource,overrides},e){
+ if(profileKind!==undefined&&(!['native','plugin'].includes(profileKind)||!profileId||!profileVersion))throw Error('请选择有效的连接方案');
+ const native=profileKind==='native';
  const savedPersonaProfile=Boolean(profileId)&&profileVersion!==undefined;
- const profile=profileId?clone(readNamedProfile(profileId,profileVersion,e,savedPersonaProfile)):null;
+ let nativeKeys;
+ const readProfile=()=>native?readNativeGenerationProfile(e,nativeKeys,profileId,profileVersion):readNamedProfile(profileId,profileVersion,e,savedPersonaProfile);
+ let profile=profileId&&!native?clone(readProfile()):null;
  const version=await json('/version',undefined,e.script);
  const match=/^1\.(\d+)(?:\.|$)/.exec(String(version?.pkgVersion||''));
  if(!match||version.agent&&!String(version.agent).includes('SillyTavern'))throw Error('未识别到支持的普通 SillyTavern，TT 等衍生端暂不支持独立生成，未发送请求');
  const minor=Number(match[1]);
  if(minor<17)throw Error('酒馆版本过低，请升级到普通 SillyTavern 1.17 或更高版本');
+ if(native){
+  nativeKeys=await json('/api/secrets/read',{},e.script);
+  profile=readProfile();
+ }
  if(!profile&&e.script.main_api!=='openai')throw Error('当前连接不是聊天补全；未切换到其他连接');
  const settings=e.openai.oai_settings;
  const source=profile?(profile.source||'custom'):settings.chat_completion_source;
@@ -95,9 +106,9 @@ async function connection({profileId,profileVersion,expectedSource,overrides},e)
  if(!supportsIndependentApi(config))throw Error('反向代理暂不支持独立调用，请选择直连方案');
  config.activeKeyOnly=minor===17;
  const key=secretScope(source,config.connection);
- const keys=key?await json('/api/secrets/read',{},e.script):{};
+ const keys=key?(nativeKeys??await json('/api/secrets/read',{},e.script)):{};
  // 核对等待期间的方案修改。只使用本方案引用的密钥，不调用切换接口。
- if(profile)readNamedProfile(profileId,profileVersion,e,savedPersonaProfile);
+ if(profile)readProfile();
  else if(e.script.main_api!=='openai'||source!==e.openai.oai_settings.chat_completion_source||
   (config.activeKeyOnly&&source==='custom'&&config.connection.custom_url!==String(e.openai.oai_settings.custom_url||'').trim())){
   throw Error('酒馆当前连接已变化，请重新选择');
@@ -121,7 +132,7 @@ async function connection({profileId,profileVersion,expectedSource,overrides},e)
  if(config.activeKeyOnly&&source==='custom'&&!secret.active){
   if(overrides?.key===undefined){
    config.requestKey=await legacyCustomKey(secret.value,e.script);
-   readNamedProfile(profileId,profileVersion,e,savedPersonaProfile);
+   readProfile();
   }
   config.needsManualKey=!config.requestKey;
  }
@@ -148,8 +159,10 @@ async function persistence(e){
 }
 export async function handleAiStitch(method,payload={}){
  if(method==='ai-stitch-cancel'||method==='persona-cancel'){tasks.get(payload.id)?.abort();return true;}
- if(method==='persona-api-profiles')return personaApiProfiles(await importExtensions());
+ if(method==='persona-api-profiles')return generationProfiles(await importExtensions());
+ if(method==='ai-stitch-connections'&&payload.catalog==='plugin')return generationProfiles(await importExtensions(),true);
  const e=await env().catch(error=>{if(method==='ai-stitch-create')error.name='StitchNotWritten';throw error;});
+ if(method==='ai-stitch-connections'&&payload.catalog==='native')return nativeGenerationProfiles(e,await json('/api/secrets/read',{},e.script));
  if(method==='ai-stitch-presets')return Array.isArray(e.openai.openai_setting_names)?[...e.openai.openai_setting_names]:Object.keys(e.openai.openai_setting_names||{});
  if(method==='ai-stitch-connections')return [{id:'',name:'酒馆当前连接'},...(e.extensions.extension_settings[API_STORE_KEY]?.profiles||[]).filter(supportsIndependentApi).map(p=>{profileVersions.set(p.id,JSON.stringify(p));return {id:p.id,name:p.name};})];
  if(method==='ai-stitch-connection'||method==='ai-stitch-models'){
@@ -196,7 +209,7 @@ export async function handleAiStitch(method,payload={}){
    const config=await connection(payload,e);if(controller.signal.aborted)throw Error('已取消生成');
    if(payload.model!==undefined){if(typeof payload.model!=='string'||!payload.model.trim()||payload.model.length>500||/[\r\n\0]/.test(payload.model))throw Error('请输入有效模型名称');config.model=payload.model.trim();}
    const messages=persona?personaDraftMessages(input):[{role:'system',content:STITCH_INSTRUCTIONS},{role:'user',content:JSON.stringify(stitchContext(input))}];
-   const outputTokens=payload.outputTokens??(persona?8192:16384);if(!Number.isInteger(outputTokens)||outputTokens<1024||outputTokens>131072)throw Error('输出上限必须为1024–131072之间的整数tokens');
+   const outputTokens=payload.outputTokens??DEFAULT_GENERATION_TOKENS;if(!Number.isInteger(outputTokens)||outputTokens<1024||outputTokens>131072)throw Error('输出上限必须为1024–131072之间的整数tokens');
    const body=requestBody(config,messages,payload.overrides,e.lib,outputTokens);
    body.stream=!persona && payload.stream===true;
    const response=await fetch('/api/backends/chat-completions/generate',{

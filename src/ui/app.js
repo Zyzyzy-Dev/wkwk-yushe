@@ -386,7 +386,7 @@ function showEditor(fromShortcut=false){
   const dialog=document.getElementById(APP_ID+'-dialog');if(!dialog)return;
   toolboxView='editor';startEntryTokens();dialog.querySelector('.pcm-toolbox-home')?.classList.add('pcm-view-hidden');
   const app=dialog.querySelector('.pcm-app');app.classList.remove('pcm-view-hidden');
-  const side=initialEditorSide({fromShortcut,preferredSingleSide,defaultSingleColumn:editorPreferences.defaultSingleColumn},state);
+  const side=initialEditorSide({...editorPreferences,fromShortcut,preferredSingleSide},state);
   const layoutChanged=side!==singleSide;
   if(layoutChanged)setSingleSide(side);
   dialog.scrollTop=0;paneLayout?.refresh();restorePanelState(dialog,layoutChanged);

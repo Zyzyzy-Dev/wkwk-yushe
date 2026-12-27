@@ -1,5 +1,6 @@
 // 缝合草稿白名单与浏览器本地存储；不持久化连接密钥、主预设设置或保存事务。
 import {clone,createIdentifier} from '../core.js';
+import {DEFAULT_GENERATION_TOKENS} from '../../api/generation-options.js';
 import {contentDigest} from '../../../shared/digest.js';
 
 const fail=()=>{throw Error('缝合草稿格式无效，当前输入未改变');};
@@ -39,7 +40,7 @@ export async function captureStitchDraft(session,name){
  ready(session);name=String(name??'').trim();if(!name||name.length>160)throw Error('草稿名称须为1–160个字符');
  const value={schemaVersion:1,id:session.draftName===name&&session.draftId||createIdentifier(),name,updatedAt:new Date().toISOString(),originalName:session.originalName,source:session.source??null,
   sources:sourcesOf(session.sources),selections:selectedSources(session.pickerState),manualDrafts:[...(session.manualDrafts??[''])],guidance:session.guidance||'',guidanceDraft:session.guidanceDraft??session.guidance??'',
-  plan:session.plan?clone(session.plan):null,excluded:[...session.excluded],outputName:session.name,timeoutMinutes:session.timeoutMinutes??15,outputTokens:session.outputTokens??16384};
+  plan:session.plan?clone(session.plan):null,excluded:[...session.excluded],outputName:session.name,timeoutMinutes:session.timeoutMinutes??15,outputTokens:session.outputTokens??DEFAULT_GENERATION_TOKENS};
  value.stream=session.stream===true;
  value.baselineDigest=await fingerprint(session.baseline);return value;
 }

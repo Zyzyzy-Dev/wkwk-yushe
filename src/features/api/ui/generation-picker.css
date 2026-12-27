@@ -1,0 +1,16 @@
+/* 方案列表在 iframe 内展开，长名称可换行，窄屏不依赖悬停或二级浮窗。 */
+.pcm-gen-picker{display:block;min-width:0;width:100%}
+.pcm-gen-picker .pcm-gen-trigger{display:block;position:relative;width:100%;min-width:0;margin:0;padding-right:24px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pcm-gen-trigger::after{content:'▾';position:absolute;right:8px}
+.pcm-gen-trigger[aria-expanded=true]::after{content:'▴'}
+.pcm-gen-options{grid-column:1/-1;min-width:0;width:100%;border:1px solid var(--SmartThemeBorderColor);border-radius:9px;padding:4px;font-size:inherit;overflow-wrap:anywhere}
+.pcm-gen-options[hidden],.pcm-gen-options [hidden]{display:none!important}
+.pcm-gen-options button{display:block;width:100%;min-width:0;min-height:34px;border:0;border-radius:6px;padding:7px 9px;background:transparent;text-align:left;color:inherit;cursor:pointer;overflow-wrap:anywhere;white-space:normal}
+.pcm-gen-options button:disabled{cursor:default;opacity:.65}
+.pcm-gen-options button:not(:disabled):hover,.pcm-gen-options button[aria-pressed=true],.pcm-gen-options button[aria-expanded=true]{background:color-mix(in srgb,currentColor 10%,transparent)}
+.pcm-gen-options button[aria-expanded]::after{content:'▸';float:right}
+.pcm-gen-options button[aria-expanded=true]::after{content:'▾'}
+.pcm-gen-options button[aria-pressed=true]::before,.pcm-gen-options button.is-selected::before{content:'✓';margin-right:6px}
+.pcm-gen-list{max-height:min(34vh,280px);overflow-y:auto;overscroll-behavior:contain;padding:3px 4px 3px 12px;margin:2px 0;border-left:2px solid var(--SmartThemeBorderColor)}
+.pcm-gen-list small{display:block;margin:3px 0;opacity:.8;font-size:.9em}
+.pcm-gen-list>small{padding:4px 9px 0;font-weight:600}
