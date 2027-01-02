@@ -5,6 +5,7 @@ import { captureNativeGroupLayout, nativeGroupLayoutIntact, updatePresetGroupPar
 import { readNativePresetEntries } from './native-preset-entries.js';
 import { createNativePromptToggle } from './native-prompt-toggle.js';
 import { capturePromptCopy, copiedPromptId } from './native-prompt-copy.js';
+import { syncTtPromptLayout } from './tt-prompt-layout.js';
 
 const PREF = 'preset_compare_native_groups';
 const ROOT = 'pcm-native-groups';
@@ -528,6 +529,7 @@ export function installNativeGroups(env) {
         try {
             if (pendingCopy) acceptPromptCopy();
             const pm = openai.promptManager;
+            syncTtPromptLayout(pm);
             const presetOwned = owns('preset');
             const ready = presetOwned
                 ? installGroupGate(pm, readGateState, () => owns('preset'))

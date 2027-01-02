@@ -14,7 +14,14 @@
 .pcm-dialog .pcm-pane .pcm-group-toggle{min-height:22px;padding:1px 0;line-height:1.2;gap:4px}
 .pcm-dialog .pcm-pane .pcm-group-actions .menu_button{height:24px!important;min-height:24px!important;padding:2px 7px!important;font-size:10px!important;border-radius:7px!important;box-shadow:none!important}
 .pcm-pane-resizer{display:none}
+/* 仅在拉动外窗时跳过远离视口的行。松手恢复完整布局，避免影响拖拽命中与滚动。 */
+.pcm-dialog[data-window-sizing]:not(.pcm-touch-dragging) .pcm-list .pcm-row{
+  content-visibility:auto!important;contain-intrinsic-block-size:auto 26px!important;transition:none!important
+}
 @media(min-width:901px){
+  /* 主窗口拉矮时仍保留列表操作区，更矮时让整个编辑区纵向滚动。 */
+  .pcm-dialog .pcm-app{min-height:580px}
+  .pcm-dialog .pcm-app .pcm-compare{max-height:clamp(250px,100dvh - 330px,62dvh)}
   .pcm-dialog .pcm-header{grid-template-columns:auto minmax(150px,1fr) auto auto!important;gap:7px!important}
   .pcm-dialog .pcm-project-bar{grid-column:2;grid-row:1;order:0;width:auto!important;min-width:0;justify-self:start}
   .pcm-dialog .pcm-header-toggles{grid-column:3;grid-row:1}
@@ -41,6 +48,26 @@
   .pcm-dialog .pcm-app .pcm-lists{min-height:0!important;flex:0 0 auto}
   .pcm-dialog .pcm-pane .pcm-list .pcm-group-head{min-height:26px;padding:1px 5px!important}
   .pcm-dialog .pcm-pane .pcm-group-actions .menu_button{height:24px!important;min-height:24px!important;padding:2px 5px!important;font-size:10px!important}
+}
+/* 中等窗口用紧凑工具栏，两列各有至少约 350px。单栏依旧使用独立详情页。 */
+@media(min-width:721px) and (max-width:900px){
+  .pcm-dialog .pcm-app:not(.pcm-single){
+    display:grid!important;grid-template-rows:auto minmax(0,1fr) auto;
+    min-height:580px!important;height:100%!important;overflow:hidden!important
+  }
+  .pcm-dialog .pcm-app:not(.pcm-single)>.pcm-lists{
+    display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    grid-template-rows:minmax(0,1fr)!important;min-height:0!important;overflow:hidden!important
+  }
+  .pcm-dialog .pcm-app:not(.pcm-single)>.pcm-lists>.pcm-pane{
+    min-height:0!important;height:100%!important;max-height:none!important
+  }
+  .pcm-dialog .pcm-app:not(.pcm-single)>[data-compare]:not(.pcm-hidden){
+    min-height:0!important;max-height:clamp(250px,100dvh - 330px,62dvh)!important;overflow:auto!important
+  }
+  .pcm-dialog .pcm-pane-head::before{display:none!important}
+}
+@media(max-width:720px){
   .pcm-dialog .pcm-lists .pcm-pane{flex:none!important;min-height:160px!important}
   .pcm-dialog .pcm-lists .pcm-pane:nth-child(1){height:var(--pcm-old-pane-height,42dvh)!important}
   .pcm-dialog .pcm-lists .pcm-pane:nth-child(2){height:var(--pcm-new-pane-height,42dvh)!important}

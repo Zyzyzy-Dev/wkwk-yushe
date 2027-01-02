@@ -23,7 +23,7 @@ export function alignTempLibraryBodies(forms) {
   if (areas.length !== 2) return () => {};
   const labels = areas.map(area => area.closest('.pcm-inline-content'));
   const original = labels.map(label => label.style.paddingTop);
-  const desktop = matchMedia('(min-width: 901px)');
+  const desktop = matchMedia('(min-width: 721px)');
   let frame = 0, disposed = false, padding = [0, 0];
   const apply = (index, value) => {
     if (Math.abs(padding[index] - value) < 0.1) return;

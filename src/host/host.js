@@ -1,10 +1,12 @@
 // 预设更新编辑器 · 酒馆宿主桥：与 host/ 下原生列表适配共同封装主 document/API。
 import {EDITOR_PREFERENCES_KEY,normalizeEditorPreferences} from '../features/preset/editor-preferences.js';
 import { installNativeGroups } from './native-groups.js';
+import { installPluginWindow } from './plugin-window.js';
 import { handleAiStitch } from './ai-stitch.js';
 import { handlePersonaRequest } from './persona-workbench.js';
 import { exportPresetFile } from './preset-export.js';
 import {presetCreateIO, saveImportedPreset} from './preset-create.js';
+import {refreshSavedTtPreset, refreshWrappedRows} from './tt-preset-refresh.js';
 import {presetSummaries,readCatalogPreset} from './preset-catalog.js';
 import {downloadJsonFile} from './json-download.js';
 import {buildSnapshotShare, readSnapshotShare, makeImportedSnapshots, MAX_SNAPSHOT_SHARE_COUNT} from '../features/snapshot/snapshot-share.js';
@@ -263,20 +265,27 @@ async function handleRequest(method, payload, controller) {
     const preset = payload?.preset;
     if (!name || !preset || !Array.isArray(preset.prompts)) throw new Error('预设名称或数据无效');
     const manager = await getPresetManager();
-    const {oai_settings}=await import('/scripts/openai.js');
-    const source=await readPresetWithLiveHelper(manager,name,oai_settings);
+    const openai=await import('/scripts/openai.js');
+    const source=await readPresetWithLiveHelper(manager,name,openai.oai_settings);
     if(!source)throw new Error('来源预设已不存在，请重新载入后保存');
     const saved = withPresetHelperBinding(preset,source);
-    // 先看原生酒馆预设管理器当前选中的预设：同名才走 savePreset 的「重新应用刷新」路径
-    // （updateList 会重选该项并触发 change → 重载生成设置并发出 PRESET_CHANGED）；
-    // 不同名则用 skipUpdate 静默写盘，避免酒馆把活动预设切到被保存的预设，
-    // 再手动把内存中的预设数据同步为 saved（updateList 被跳过，与 ST 自身 writePresetExtensionField 的用法一致）。
+    const savedResult=()=>{
+      const fresh=readPresetByName(manager,name);
+      if(globalThis.__TAURITAVERN__ && fresh) controller.trackTtPreset(manager,openai,fresh);
+      return clone(fresh);
+    };
+    // TT 写入和应用分两步，写完再检查面板是否已冻结。普通酒馆仍走原生保存。
     const activeName = typeof manager.getSelectedPresetName === 'function'
       ? String(manager.getSelectedPresetName() || '') : '';
-    if (shouldRefreshActivePreset(activeName, name)) {
+    const active=shouldRefreshActivePreset(activeName, name);
+    if (active && !(globalThis.__TAURITAVERN__ && typeof manager.updateList === 'function')) {
       await manager.savePreset(name, saved);
     } else {
       await manager.savePreset(name, saved, { skipUpdate: true });
+      if (active && await refreshSavedTtPreset(manager,openai,name,saved,withSnapshotTimeout)) {
+        return savedResult();
+      }
+      // 非活动预设只同步缓存，不切换当前选择。
       const current=readPresetByName(manager,name);
       // 保留 Tavern Sprint 管理的对象引用，已回收时让下次读取走宿主，避免永久占用缓存。
       if(current?.__tavernSprintPreset?.collection==='openai')return clone(saved);
@@ -288,7 +297,7 @@ async function handleRequest(method, payload, controller) {
       const { presets, preset_names: names } = manager.getPresetList();
       applyPresetToMemory(presets, names, name, saved);
     }
-    return clone(readPresetByName(manager, name));
+    return savedResult();
   }
   throw new Error(`未知宿主请求：${method}`);
 }
@@ -1949,21 +1958,32 @@ function applyImportantStyles(element, styles) {
 }
 
 function createHostDialog() {
-  const dialog = document.createElement('dialog');
+  // ST 将任意 dialog[open] 当成顶层弹窗，并会把酒馆自己的提示移入其中。
+  // 宿主只挂普通浮窗，内页的确认框由 iframe 自己管理。
+  const dialog = document.createElement('div');
   dialog.id = `${APP_ID}-host`;
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'false');
   dialog.setAttribute('aria-label', APP_TITLE);
   applyImportantStyles(dialog, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100dvh',
-    'max-width': 'none',
-    'max-height': 'none',
-    margin: '0',
+    'z-index': '30000',
+    'box-sizing': 'border-box',
+    'pointer-events': 'auto',
+    contain: 'layout paint',
+    'max-width': 'calc(100vw - 8px)',
+    'max-height': 'calc(100dvh - 8px)',
+    'min-width': '0',
+    'min-height': '0',
+    margin: 'auto',
     padding: '0',
     border: '0',
     overflow: 'hidden',
-    background: '#282828',
+    background: 'transparent',
+    'box-shadow': '0 0 0 1px #8886, 0 8px 26px #0003',
+    animation: 'none',
+    transition: 'none',
     color: '#ebdbb2',
   });
 
@@ -1992,6 +2012,7 @@ class AppHost {
     this.port = null;
     this.uiReady = false;
     this.openRequested = false;
+    this.openId = 0;
     this.tavernEventsBound = false;
     this.environmentBound = false;
     this.ttKeyboard = 0;
@@ -2003,17 +2024,31 @@ class AppHost {
   }
 
   open(apiQuick = false, editorQuick = false, personaQuick = false) {
+    // 外面仍可点入口。已有编辑窗口时原地唤回，避免重建界面丢掉正在输入的草稿。
+    if (this.openRequested && this.dialog?.hasAttribute('data-open')) {
+      this.iframe.focus({preventScroll:true});
+      this.sendEvent('resume', {apiQuick, editorQuick, personaQuick});
+      return;
+    }
     this.apiQuick = apiQuick;this.editorQuick=editorQuick;this.personaQuick=personaQuick;
     this.openRequested = true;
+    this.openId++;
     if (!this.dialog?.isConnected) this.mount();
-    try {
-      if (!this.dialog.open) this.dialog.showModal();
-    } catch (error) {
-      console.error(`[${APP_ID}] open host dialog failed`, error);
-      this.dialog.setAttribute('open', '');
-    }
-    applyImportantStyles(this.dialog, apiQuick ? {width:'min(600px, 96vw)',height:'min(780px, 92dvh)',margin:'auto','border-radius':'16px'} : {width:'100vw',height:'100dvh',margin:'0','border-radius':'0'});
-    if (this.uiReady) this.sendEvent('open', {apiQuick:this.apiQuick,editorQuick:this.editorQuick,personaQuick:this.personaQuick});
+    this.sizeWindow(apiQuick);
+    // 等内页在实际宽高下完成首帧准备，再展示浮窗。
+    this.dialog.setAttribute('data-preparing', '');
+    if (this.uiReady) this.sendOpen();
+  }
+
+  sendOpen() {
+    this.sendEvent('open', {openId:this.openId,apiQuick:this.apiQuick,editorQuick:this.editorQuick,personaQuick:this.personaQuick});
+  }
+
+  reveal(openId) {
+    if (!this.openRequested || openId !== this.openId) return;
+    this.dialog.removeAttribute('data-preparing');
+    this.dialog.setAttribute('data-open', '');
+    this.iframe?.focus({preventScroll:true});
   }
 
   requestClose() {
@@ -2022,33 +2057,26 @@ class AppHost {
   }
 
   close() {
+    if (!this.openRequested && !this.dialog?.hasAttribute('data-open')) return;
     this.openRequested = false;
-    if (!this.dialog?.open) return;
-    try {
-      this.dialog.close();
-    } catch {
-      this.dialog.removeAttribute('open');
-    }
+    this.dialog?.removeAttribute('data-preparing');
+    this.sizeWindow?.stop?.();
+    this.dialog?.removeAttribute('data-open');
+    // 同一端口先发收尾再接收下次打开，避免异步 close 事件误关重开的页面。
+    this.sendEvent('host-closed');
   }
 
   mount() {
     const mounted = createHostDialog();
     this.dialog = mounted.dialog;
     this.iframe = mounted.iframe;
-    let backdropPointer = false;
-    const outside = event => {
-      const rect = this.dialog.getBoundingClientRect();
-      return event.target === this.dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom);
-    };
-    this.dialog.addEventListener('pointerdown', event => { backdropPointer = outside(event); });
-    this.dialog.addEventListener('click', event => {
-      if (this.apiQuick && backdropPointer && outside(event)) this.requestClose();
-      backdropPointer = false;
-    });
-    this.dialog.addEventListener('cancel', event => {event.preventDefault();this.requestClose();});
-    this.dialog.addEventListener('close', () => {
-      this.openRequested = false;
-      this.sendEvent('host-closed');
+    this.sizeWindow = installPluginWindow(this.dialog, active => this.sendEvent('window-sizing', active));
+    // 仅 API 快切保留点外部收起。普通窗口不拦截酒馆的点击、键盘和滚动。
+    document.addEventListener('pointerdown', event => {
+      if (this.apiQuick && this.dialog.hasAttribute('data-open') && !this.dialog.contains(event.target)) this.requestClose();
+    }, true);
+    this.dialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.requestClose(); }
     });
     this.bindEnvironment();
     this.bindTavernEvents();
@@ -2125,6 +2153,7 @@ class AppHost {
 
   connect() {
     this.port?.close();
+    this.lastEnvironment = null;
     const channel = new MessageChannel();
     this.port = channel.port1;
     this.uiReady = false;
@@ -2151,7 +2180,14 @@ class AppHost {
       this.uiReady = true;
       this.bindTavernEvents();
       this.sendEnvironment();
-      if (this.openRequested) this.sendEvent('open', {apiQuick:this.apiQuick,editorQuick:this.editorQuick,personaQuick:this.personaQuick});
+      if (this.openRequested) this.sendOpen();
+    } else if (message.name === 'opened') {
+      this.reveal(message.payload?.openId);
+    } else if (message.name === 'window-move') {
+      this.sizeWindow.move(message.payload);
+    } else if (message.name === 'open-failed' && message.payload?.openId === this.openId) {
+      this.close();
+      globalThis.toastr?.error?.('酒馆盒子打开失败，请刷新酒馆后重试。');
     } else if (message.name === 'close') {
       this.close();
     }
@@ -2160,6 +2196,15 @@ class AppHost {
   sendEvent(name, payload) {
     if (!this.port) return;
     this.port.postMessage({ type: 'event', name, payload });
+  }
+
+  // 保存非活动预设不触发切换。以后用户手动选中时，只为编辑器保存过的同一份对象补刷。
+  trackTtPreset(manager, openai, preset) {
+    this.ttSavedPresets ??= new WeakSet();
+    this.ttSavedPresets.add(preset);
+    this.refreshSavedRows = async name => {
+      if (this.ttSavedPresets.has(readPresetByName(manager,name))) await refreshWrappedRows(manager,openai,name);
+    };
   }
 
   bindTavernEvents() {
@@ -2172,6 +2217,7 @@ class AppHost {
       eventSource.on(eventTypes.PRESET_CHANGED, data => {
         if (!data || (data.apiId && data.apiId !== 'openai') || !data.name) return;
         this.sendEvent('preset-changed', { apiId: data.apiId || 'openai', name: String(data.name) });
+        this.refreshSavedRows?.(data.name).catch(error => console.warn('[preset-compare-migrator] TT 预设条目刷新失败',error));
       });
       for (const event of [eventTypes.CHATCOMPLETION_MODEL_CHANGED, eventTypes.CHATCOMPLETION_SOURCE_CHANGED]) {
         if (event) eventSource.on(event, () => this.sendEvent('preset-tokenizer-changed'));
@@ -2196,11 +2242,13 @@ class AppHost {
     window.addEventListener('resize', schedule, { passive: true });
     window.visualViewport?.addEventListener('resize', schedule, { passive: true });
     window.visualViewport?.addEventListener('scroll', schedule, { passive: true });
-    const observer = new MutationObserver(schedule);
+    const observer = new MutationObserver(records => {
+      if (records.some(record => record.target !== this.dialog)) schedule();
+    });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
     // 活跃 IME 表面切换（data-tt-ime-active 只是布尔标记）或其内联 style 变化
     // （--tt-ime-bottom 由 TT 原生桥写在目标元素内联 style 上）都要重发环境快照。
-    observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'], subtree: true });
+    observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-tt-ime-active'], subtree: true });
     document.addEventListener('focusin', schedule, true);
     document.addEventListener('focusout', schedule, true);
   }
@@ -2248,11 +2296,11 @@ class AppHost {
   }
 
   sendEnvironment() {
+    if (!this.uiReady) return;
     const environment = this.environmentSnapshot();
-    const background = environment.theme['--SmartThemeBlurTintColor'];
-    const color = environment.theme['--SmartThemeBodyColor'];
-    if (background) this.dialog?.style.setProperty('background', background, 'important');
-    if (color) this.dialog?.style.setProperty('color', color, 'important');
+    const signature = JSON.stringify(environment);
+    if (signature === this.lastEnvironment) return;
+    this.lastEnvironment = signature;
     this.sendEvent('environment', environment);
   }
 }

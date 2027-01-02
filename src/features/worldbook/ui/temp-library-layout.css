@@ -10,7 +10,7 @@
 .pcm-dialog .pcm-app.pcm-with-library.pcm-single-detail>.pcm-lists{flex:0 0 52%;min-height:300px!important}
 .pcm-dialog .pcm-app.pcm-with-library .pcm-version-forms{grid-template-columns:minmax(0,1fr)!important}
 .pcm-dialog .pcm-app.pcm-with-library .pcm-compare-corner .pcm-collapse{width:auto!important;min-width:max-content!important;white-space:nowrap!important;writing-mode:horizontal-tb;font-size:12px!important}
-@media(min-width:901px){
+@media(min-width:721px){
  /* 与普通双栏使用相同三行网格和详情高度，列表占据剩余空间。 */
  .pcm-dialog .pcm-app.pcm-with-library{display:grid!important;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden!important}
  .pcm-dialog .pcm-app.pcm-with-library>.pcm-lists,.pcm-dialog .pcm-app.pcm-with-library.pcm-single-detail>.pcm-lists{min-height:0!important}
@@ -26,7 +26,7 @@
 .pcm-dialog .pcm-temp-inserted{animation:pcm-temp-arrival 1.6s ease-out}
 @keyframes pcm-temp-arrival{0%,45%{background:var(--pcm-selection);box-shadow:inset 0 0 0 2px var(--pcm-selection-edge)}100%{box-shadow:inset 0 0 0 0 transparent}}
 @media(prefers-reduced-motion:reduce){.pcm-dialog .pcm-temp-inserted{animation:none;outline:2px solid var(--pcm-selection-edge);outline-offset:-2px}}
-@media(max-width:900px){
+@media(max-width:720px){
  .pcm-dialog .pcm-app.pcm-with-library .pcm-header .pcm-project-bar .pcm-desktop-undo{display:inline-flex!important}
  .pcm-dialog .pcm-app.pcm-with-library{display:block!important;overflow:auto!important;height:auto!important}
  .pcm-dialog .pcm-app.pcm-with-library>.pcm-lists,.pcm-dialog .pcm-app.pcm-with-library.pcm-single-detail>.pcm-lists{display:flex!important;flex-direction:column!important;min-height:0!important;gap:8px;overflow:visible!important}
